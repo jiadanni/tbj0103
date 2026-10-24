@@ -366,19 +366,7 @@ pub async fn generate_follow_ups(
         Some(false),
     );
 
-    let follow_up_instruction = "Based on this conversation, suggest exactly 3 short follow-up questions the user might ask next.\nReturn ONLY a JSON array of strings, no markdown: [\"question 1\", \"question 2\", \"question 3\"]";
-    let prompt_content = match memory_context.filter(|s| !s.trim().is_empty()) {
-        Some(ctx_str) => {
-            format!("Workspace context about the user:\n{ctx_str}\n\n{follow_up_instruction}")
-        }
-        None => follow_up_instruction.to_string(),
-    };
-
-    let mut prompt_messages = messages;
-    prompt_messages.push(OllamaMessage {
-        role: "user".to_string(),
-        content: prompt_content,
-    });
+    let prompt_messages = build_follow_up_messages(messages, memory_context.as_deref());
 
     let raw = client
         .send_message_observed(&model, prompt_messages, &ctx)
@@ -412,6 +400,42 @@ pub async fn generate_follow_ups(
     } else {
         Ok(lines)
     }
+}
+
+const FOLLOW_UP_INSTRUCTION: &str = "Suggest exactly 3 short follow-up questions the user might ask next in THIS conversation.\n\
+    Every question must be directly about the subject of the conversation above. \
+    Do not introduce any other subject.\n\
+    Return ONLY a JSON array of strings, no markdown: [\"question 1\", \"question 2\", \"question 3\"]";
+
+/// Wraps the conversation with the follow-up request.
+///
+/// Workspace memories describe the user across *all* chats in the workspace,
+/// so they routinely mention unrelated subjects. Appended next to the
+/// instruction (as they used to be), small models turned them into follow-ups
+/// about other chats every time. They go in a leading system message instead,
+/// so the conversation itself is what immediately precedes the instruction.
+/// Measured on gemma4:e2b and gemma3:1b: off-topic follow-ups went from 3/3
+/// runs to 0/12.
+fn build_follow_up_messages(
+    messages: Vec<OllamaMessage>,
+    memory_context: Option<&str>,
+) -> Vec<OllamaMessage> {
+    let mut prompt_messages = Vec::with_capacity(messages.len() + 2);
+    if let Some(memories) = memory_context.map(str::trim).filter(|s| !s.is_empty()) {
+        prompt_messages.push(OllamaMessage {
+            role: "system".to_string(),
+            content: format!(
+                "Background about the user, drawn from other unrelated chats. Use it only to \
+                 match their level and phrasing; never suggest questions about these subjects:\n{memories}"
+            ),
+        });
+    }
+    prompt_messages.extend(messages);
+    prompt_messages.push(OllamaMessage {
+        role: "user".to_string(),
+        content: FOLLOW_UP_INSTRUCTION.to_string(),
+    });
+    prompt_messages
 }
 
 /// Extracts key topics from a list of text snippets (chat titles, note titles, etc.)
@@ -621,4 +645,43 @@ fn launch_ollama_process() -> Result<(), String> {
     result
         .map(|_| ())
         .map_err(|e| format!("Failed to launch `ollama serve`: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{build_follow_up_messages, OllamaMessage, FOLLOW_UP_INSTRUCTION};
+
+    fn chat() -> Vec<OllamaMessage> {
+        vec![
+            OllamaMessage {
+                role: "user".to_string(),
+                content: "Why two Dakotas?".to_string(),
+            },
+            OllamaMessage {
+                role: "assistant".to_string(),
+                content: "Senate seats.".to_string(),
+            },
+        ]
+    }
+
+    #[test]
+    fn follow_ups_without_memory_add_only_the_instruction() {
+        for memory in [None, Some("   ")] {
+            let msgs = build_follow_up_messages(chat(), memory);
+            assert_eq!(msgs.len(), 3);
+            assert_eq!(msgs[0].content, "Why two Dakotas?");
+            assert_eq!(msgs[2].content, FOLLOW_UP_INSTRUCTION);
+        }
+    }
+
+    #[test]
+    fn follow_ups_keep_workspace_memory_away_from_the_instruction() {
+        let msgs = build_follow_up_messages(chat(), Some("User is researching olive oil"));
+        assert_eq!(msgs.len(), 4);
+        assert_eq!(msgs[0].role, "system");
+        assert!(msgs[0].content.contains("olive oil"));
+        assert_eq!(msgs[3].role, "user");
+        assert_eq!(msgs[3].content, FOLLOW_UP_INSTRUCTION);
+        assert!(!msgs[3].content.contains("olive oil"));
+    }
 }
