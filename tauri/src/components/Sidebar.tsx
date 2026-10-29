@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useNavigate, useLocation, type NavigateOptions } from "react-router-dom";
 import {
@@ -26,7 +26,7 @@ interface SidebarProps {
   presentation?: "sidebar" | "icon-bar";
 }
 
-export default function Sidebar({
+const Sidebar = memo(function Sidebar({
   onOpenCommandPalette,
   showPreferencesButton = false,
   presentation = "sidebar",
@@ -426,4 +426,6 @@ export default function Sidebar({
       )}
     </div>
   );
-}
+});
+
+export default Sidebar;

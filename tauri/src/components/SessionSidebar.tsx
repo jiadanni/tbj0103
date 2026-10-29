@@ -425,9 +425,12 @@ export const SessionSidebar = memo(function SessionSidebar({
 
   const shouldShowWorkspaceSearch = workspaces.length > 12;
   const normalizedWorkspaceMoveQuery = workspaceMoveQuery.trim().toLowerCase();
-  const filteredWorkspaces = normalizedWorkspaceMoveQuery
-    ? workspaces.filter((workspace) => workspace.name.toLowerCase().includes(normalizedWorkspaceMoveQuery))
-    : workspaces;
+  const filteredWorkspaces = useMemo(
+    () => normalizedWorkspaceMoveQuery
+      ? workspaces.filter((workspace) => workspace.name.toLowerCase().includes(normalizedWorkspaceMoveQuery))
+      : workspaces,
+    [workspaces, normalizedWorkspaceMoveQuery],
+  );
 
   function openWorkspaceFolderFlyout(
     mode: WorkspaceFolderFlyoutState["mode"],

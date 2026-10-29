@@ -2936,15 +2936,21 @@ export default function ChatView() {
   const activeWorkspace = workspaceById.get(effectiveWorkspaceId ?? "") ?? null;
 
   // Bucket enabled models into Fast / Balanced / Powerful tiers
-  const enabledModels = aiModelList.filter((m) => m.enabled).sort((a, b) => a.priority - b.priority);
-  const tierSize = Math.ceil(enabledModels.length / 3);
-  const modelTiers = [
-    enabledModels.slice(0, tierSize),
-    enabledModels.slice(tierSize, tierSize * 2),
-    enabledModels.slice(tierSize * 2),
-  ].filter((tier) => tier.length > 0);
-  const _activeTierIdx = modelTiers.findIndex((tier) =>
-    tier.some((m) => m.model_id === selectedModel)
+  const enabledModels = useMemo(
+    () => aiModelList.filter((m) => m.enabled).sort((a, b) => a.priority - b.priority),
+    [aiModelList],
+  );
+  const modelTiers = useMemo(() => {
+    const tierSize = Math.ceil(enabledModels.length / 3);
+    return [
+      enabledModels.slice(0, tierSize),
+      enabledModels.slice(tierSize, tierSize * 2),
+      enabledModels.slice(tierSize * 2),
+    ].filter((tier) => tier.length > 0);
+  }, [enabledModels]);
+  const _activeTierIdx = useMemo(
+    () => modelTiers.findIndex((tier) => tier.some((m) => m.model_id === selectedModel)),
+    [modelTiers, selectedModel],
   );
 
   // Family mode: group enabled models by ID prefix

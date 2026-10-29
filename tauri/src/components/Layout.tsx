@@ -114,6 +114,8 @@ export default function Layout() {
     }
   };
 
+  const openCommandPalette = React.useCallback(() => setCommandPaletteOpen(true), []);
+
   const toggleSplitModeFromShell = React.useCallback(() => {
     if (splitMode) {
       const primaryPane = useWorkspaceStore.getState().panes.primary;
@@ -182,7 +184,7 @@ export default function Layout() {
             {showSubWorkspaceSidebar && <SinglePaneSubWorkspaceSidebar />}
             {showSectionSidebar && (
               <Sidebar
-                onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+                onOpenCommandPalette={openCommandPalette}
                 showPreferencesButton
                 presentation="sidebar"
               />
