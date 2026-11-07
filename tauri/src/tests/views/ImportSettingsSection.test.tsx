@@ -500,8 +500,8 @@ describe("ImportSettingsSection", () => {
     // The select buttons are rendered inside the grids: LM Studio is 0, Gemini is 1, Claude is 2, ChatGPT is 3.
     fireEvent.click(screen.getAllByText("Select")[2]);
 
-    // Expand the unassigned-conversations panel.
-    fireEvent.click(await screen.findByText(/1 conversation$/));
+    // The review list renders expanded; wait for it.
+    await screen.findByText(/1 conversation$/);
 
     // Once a source is active, the descriptive cards collapse into chips —
     // the description paragraphs move into hover tooltips.
@@ -616,7 +616,6 @@ describe("ImportSettingsSection", () => {
 
     // Linked summary row renders; the linked chat is not in the review list.
     expect(await screen.findByText(/1 chat was imported before and will merge automatically/)).toBeInTheDocument();
-    fireEvent.click(screen.getByText(/1 conversation$/)); // expand unassigned panel
     expect(screen.getByText(/Fresh chat/)).toBeInTheDocument();
     // The linked chat only appears inside the collapsed linked list, not the review table.
     expect(screen.queryByText(/Old question/)).not.toBeInTheDocument();
@@ -868,8 +867,11 @@ describe("ImportSettingsSection", () => {
     // The filter defaults to unassigned-only, so only the unassigned orphan counts…
     await screen.findByText(/1 conversation$/);
     // …and switching to "all" keeps the suggested one visible (assigned, not hidden).
-    fireEvent.click(screen.getByText(/showing: unassigned only/));
-    fireEvent.click(await screen.findByText(/2 conversations$/));
+    fireEvent.click(screen.getByRole("button", { name: "All", pressed: false }));
+    expect(await screen.findByText(/2 conversations$/)).toBeInTheDocument();
+    // Rows are grouped under their current destination.
+    expect(screen.getByRole("button", { name: /Rust Learning\s*1 chat$/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Unassigned\s*1 chat$/ })).toBeInTheDocument();
     // The chat may also render in the project detail pane; the review row's
     // title is a <button> with a sibling destination dropdown.
     const rowTitle = screen.getAllByText(/Fresh chat/).find((el) => el.closest("button"));
@@ -896,13 +898,16 @@ describe("ImportSettingsSection", () => {
     await screen.findByText(/1 conversation$/);
 
     const slider = screen.getByLabelText("Match threshold");
-    fireEvent.click(screen.getByText(/1 conversation$/)); // expand the row list
+    const changedTab = () => screen.getByRole("button", { name: "Changed" });
+    const unassignedTab = () => screen.getByRole("button", { name: "Unassigned" });
+    // Nothing has moved yet, so the "Changed" view is unavailable.
+    expect(changedTab()).toBeDisabled();
 
     // Lower below 0.24 → the unassigned chat gets assigned to its best guess
     // and the filter auto-switches to the changed-by-threshold view.
     fireEvent.change(slider, { target: { value: "0.2" } });
     fireEvent.pointerUp(slider);
-    expect(screen.getByText("showing: changed by threshold")).toBeInTheDocument();
+    expect(changedTab()).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText(/1 conversation$/)).toBeInTheDocument();
     expect(screen.getByText("assigned by threshold")).toBeInTheDocument();
     // The project it joined shows a +1 delta chip.
@@ -912,7 +917,7 @@ describe("ImportSettingsSection", () => {
     // matcher-assigned chat (0.6 < 0.75) is never touched by the slider.
     fireEvent.change(slider, { target: { value: "0.75" } });
     fireEvent.pointerUp(slider);
-    expect(screen.getByText("showing: changed by threshold")).toBeInTheDocument();
+    expect(changedTab()).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText(/1 conversation$/)).toBeInTheDocument();
     expect(screen.getByText("unassigned by threshold")).toBeInTheDocument();
     expect(screen.getByText("-1")).toBeInTheDocument();
@@ -921,7 +926,7 @@ describe("ImportSettingsSection", () => {
     // first the assigned-at-0.2 state (nothing unassigned), then the original.
     const undo = screen.getByRole("button", { name: "Undo" });
     fireEvent.click(undo);
-    expect(screen.getByText("showing: unassigned only")).toBeInTheDocument();
+    expect(unassignedTab()).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText(/0 conversations$/)).toBeInTheDocument();
     expect(screen.queryByText("unassigned by threshold")).not.toBeInTheDocument();
     fireEvent.click(undo);
@@ -1062,7 +1067,6 @@ describe("ImportSettingsSection", () => {
     expect(await screen.findByText(/2 conversations$/)).toBeInTheDocument();
     expect(screen.queryByText(/will merge automatically/)).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByText(/2 conversations$/));
     expect(screen.getByText(/imported, still unassigned/)).toBeInTheDocument();
     expect(screen.getByText(/Already imported chat/)).toBeInTheDocument();
   });

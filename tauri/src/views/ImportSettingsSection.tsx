@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
-import { Brain, Check, CheckSquare, ChevronDown, ChevronRight, Download, Eye, FolderInput, MessageSquare, RefreshCw, Square, X } from "lucide-react";
+import { Check, CheckSquare, ChevronDown, ChevronRight, Download, Eye, FolderInput, RefreshCw, Square, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { api, type ChatSuggestion } from "../lib/api";
 import { conversationGist, isGenericConversationName } from "../lib/conversationGist";
@@ -257,7 +257,8 @@ export default function ImportSettingsSection() {
   const [expandedMemories, setExpandedMemories] = useState<Set<string>>(new Set());
   const [expandedInstructions, setExpandedInstructions] = useState<Set<string>>(new Set());
   const [focusedConvUuid, setFocusedConvUuid] = useState<string | null>(null);
-  const [orphansExpanded, setOrphansExpanded] = useState(false);
+  // Destination groups the user folded in the conversation review list.
+  const [collapsedReviewGroups, setCollapsedReviewGroups] = useState<Set<string>>(new Set());
   // Inline preview toggle for a row in the unassigned-conversations table.
   const [previewConvUuid, setPreviewConvUuid] = useState<string | null>(null);
   const [claudeSuggestions, setClaudeSuggestions] = useState<ChatSuggestion[]>([]);
@@ -916,7 +917,7 @@ export default function ImportSettingsSection() {
     setProjectMemoryEnabled({});
     setProjectInstructionsEnabled({});
     setExpandedMemories(new Set());
-    setOrphansExpanded(false);
+    setCollapsedReviewGroups(new Set());
     setClaudeSuggestions([]);
     setTopicCoverage(null);
     setClaudeMemoriesByProject({});
@@ -2070,16 +2071,17 @@ export default function ImportSettingsSection() {
           }
 
           return (
-            <div className="shrink-0 flex flex-wrap items-center gap-2">
+            // Inactive sources read as quiet text rather than washed-out
+            // chips; only the active source gets a frame and a real button.
+            <div className="shrink-0 flex flex-wrap items-center gap-1">
               {sources.map((src) => (
                 <Tooltip key={src.key} content={src.description} position="bottom">
-                  <div className={`inline-flex items-center gap-2 rounded-lg border bg-[var(--bg-elevated)] px-2.5 py-1 transition-opacity ${src.active ? "border-[var(--accent-color)]/50" : "border-[var(--border-color)]"} ${!src.active ? "opacity-40 pointer-events-none" : ""}`}>
-                    <FolderInput size={13} className="shrink-0 text-[var(--accent-color)]" />
-                    <h2 className="text-xs font-medium text-[var(--text-primary)]">{src.name}</h2>
+                  <div className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 ${src.active ? "border-[var(--border-color)] bg-[var(--bg-elevated)]" : "border-transparent pointer-events-none"}`}>
+                    <h2 className={`text-[13px] ${src.active ? "font-medium text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}`}>{src.name}</h2>
                     <button
                       onClick={src.onPick}
                       disabled={src.busy}
-                      className="shrink-0 inline-flex items-center gap-1 rounded-md border border-[var(--border-color)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
+                      className={`shrink-0 inline-flex items-center gap-1 text-[11px] disabled:opacity-40 ${src.active ? "rounded-md border border-[var(--border-color)] px-2 py-0.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)]" : "text-[var(--text-muted)]"}`}
                     >
                       {src.busy && <RefreshCw size={10} className="animate-spin" />}
                       {src.label}
@@ -2496,51 +2498,41 @@ export default function ImportSettingsSection() {
         {/* ── Claude Desktop detail (below grid, flex-fill) ──────────────────── */}
         {claudeFolderPath && claudeFilesFound && (
           <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-y-auto pr-1">
-            {/* Folder info + toggles */}
-            <div className="shrink-0 flex flex-col gap-2 surface-card rounded-lg p-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-[11px] text-[var(--text-muted)] truncate max-w-[70%]">{claudeFolderPath}</div>
-                <div className="flex items-center gap-2">
-                  {claudeScanning && <RefreshCw size={12} className="animate-spin text-[var(--text-muted)]" />}
-                  <span className="text-[11px] font-medium text-[var(--accent-color)]">
-                    {claudeDetectedFormat === "v3"
-                      ? "v3 (Aug 2026+)"
-                      : claudeDetectedFormat === "v2"
-                        ? "v2 (2026+)"
-                        : "legacy"}
-                  </span>
-                </div>
+            {/* Folder path + detected format */}
+            <div className="shrink-0 flex items-center justify-between gap-2 px-0.5">
+              <div className="truncate font-mono text-xs text-[var(--text-secondary)]" title={claudeFolderPath}>{claudeFolderPath}</div>
+              <div className="flex shrink-0 items-center gap-2">
+                {claudeScanning && <RefreshCw size={12} className="animate-spin text-[var(--text-muted)]" />}
+                <span className="rounded-full border border-[var(--border-color)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                  {claudeDetectedFormat === "v3"
+                    ? "v3 (Aug 2026+)"
+                    : claudeDetectedFormat === "v2"
+                      ? "v2 (2026+)"
+                      : "legacy"}
+                </span>
               </div>
             </div>
 
-            {/* Segmented Mode Tabs: Chats & Projects vs Memories & Knowledge */}
-            <div className="shrink-0 flex items-center gap-2 border-b border-[var(--border-color)] pb-2 mb-1">
-              <button
-                type="button"
-                onClick={() => setClaudeImportMode("chats")}
-                className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
-                  claudeImportMode === "chats"
-                    ? "bg-[var(--accent-color)] text-white shadow-sm"
-                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                }`}
-              >
-                <MessageSquare size={13} />
-                Chats & Projects {claudeProjects.length > 0 && `(${claudeProjects.length})`}
-              </button>
-              {claudeFilesFound.memories && (
+            {/* Underline tabs: Chats & Projects vs Memories & Knowledge */}
+            <div className="shrink-0 flex items-end gap-5 border-b border-[var(--border-color)] mb-1">
+              {([
+                { mode: "chats" as const, label: `Chats & Projects${claudeProjects.length > 0 ? ` (${claudeProjects.length})` : ""}`, show: true },
+                { mode: "memories" as const, label: "Memories & Knowledge", show: !!claudeFilesFound.memories },
+              ]).filter((t) => t.show).map((t) => (
                 <button
+                  key={t.mode}
                   type="button"
-                  onClick={() => setClaudeImportMode("memories")}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
-                    claudeImportMode === "memories"
-                      ? "bg-[var(--accent-color)] text-white shadow-sm"
-                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                  onClick={() => setClaudeImportMode(t.mode)}
+                  aria-pressed={claudeImportMode === t.mode}
+                  className={`-mb-px border-b-2 px-0.5 pb-2 pt-1 text-[13px] transition-colors ${
+                    claudeImportMode === t.mode
+                      ? "border-[var(--accent-color)] font-medium text-[var(--text-primary)]"
+                      : "border-transparent text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
                   }`}
                 >
-                  <Brain size={13} />
-                  Memories & Knowledge
+                  {t.label}
                 </button>
-              )}
+              ))}
             </div>
 
             {claudeImportMode === "memories" ? (
@@ -2574,7 +2566,7 @@ export default function ImportSettingsSection() {
             )}
 
             {claudeIncludeProjects && claudeProjects.length > 0 && (
-              <div className={`flex flex-col gap-2 surface-card rounded-lg p-3 ${projectsSectionOpen ? "flex-1 min-h-[400px]" : ""}`}>
+              <div className={`flex flex-col gap-3 pt-2 ${projectsSectionOpen ? "flex-1 min-h-[420px]" : ""}`}>
                 <ImportSectionHeader
                   label="Projects"
                   detail={`${claudeSelectedFolders.size} of ${claudeProjects.length} selected`}
@@ -2586,16 +2578,15 @@ export default function ImportSettingsSection() {
                   onToggleOpen={() => setProjectsSectionOpen((v) => !v)}
                   actions={projectsSectionOpen ? (
                     <>
-                      <button onClick={() => setClaudeSelectedProjects(new Set(claudeProjects.map((p) => p.uuid)))} className="text-xs text-[var(--accent-color)] hover:underline">All</button>
-                      <button onClick={() => setClaudeSelectedProjects(new Set())} className="text-xs text-[var(--text-muted)] hover:underline">None</button>
+                      <button onClick={() => setClaudeSelectedProjects(new Set(claudeProjects.map((p) => p.uuid)))} className="text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]">All</button>
+                      <button onClick={() => setClaudeSelectedProjects(new Set())} className="text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]">None</button>
                     </>
                   ) : undefined}
                 />
 
                 {projectsSectionOpen && (<>
                 {/* Bulk action */}
-                <div className="flex flex-wrap items-center gap-2 surface-card rounded-lg px-3 py-2">
-                  <span className="text-[11px] text-[var(--text-muted)]">Bulk:</span>
+                <div className="flex flex-wrap items-center gap-2">
                   {([
                     { v: "new-workspace" as const, label: "New workspace" },
                     { v: "new-sub-workspace" as const, label: "New sub-workspace" },
@@ -2605,7 +2596,8 @@ export default function ImportSettingsSection() {
                       key={opt.v}
                       type="button"
                       onClick={() => setBulkDestType(opt.v)}
-                      className={`rounded-md border px-2.5 py-1 text-xs ${bulkDestType === opt.v ? "border-[var(--accent-color)] bg-[var(--accent-color)]/10 text-[var(--accent-color)]" : "border-[var(--border-color)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"}`}
+                      aria-pressed={bulkDestType === opt.v}
+                      className={`rounded-md border border-[var(--border-color)] px-3 py-1 text-xs ${bulkDestType === opt.v ? "bg-[var(--bg-elevated)] text-[var(--text-primary)]" : "text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)]"}`}
                     >
                       {opt.label}
                     </button>
@@ -2625,16 +2617,17 @@ export default function ImportSettingsSection() {
                   )}
                   <button
                     onClick={applyBulkDestination}
-                    className="ml-auto rounded-md border border-[var(--border-color)] px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                    className="ml-auto rounded-md border border-[var(--border-color)] px-3 py-1 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
                   >
                     Apply to selected
                   </button>
                 </div>
 
                 {/* Master / detail / preview split */}
-                <div className="flex-1 min-h-0 flex flex-row gap-3 items-stretch">
+                {/* One framed surface with internal dividers, not three cards. */}
+                <div className="flex-1 min-h-0 flex flex-row items-stretch divide-x divide-[var(--border-color)] overflow-hidden rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]">
                   {/* ── Master: project list ───────────────────────── */}
-                  <div className="flex-1 min-h-0 min-w-0 flex flex-col divide-y divide-[var(--border-color)] overflow-y-auto surface-card rounded-lg w-[28%] max-w-[28%]">
+                  <div className="flex-1 min-h-0 min-w-0 flex flex-col divide-y divide-[var(--border-color)] overflow-y-auto w-[26%] max-w-[26%]">
                     {claudeProjects.map((proj) => {
                       const checked = claudeSelectedFolders.has(proj.uuid);
                       const assignedCount = Object.values(chatAssignments).filter((p) => p === proj.uuid).length;
@@ -2647,41 +2640,37 @@ export default function ImportSettingsSection() {
                         if (mv.from === proj.uuid) { sliderDelta -= 1; }
                       }
                       return (
-                        <button
+                        <div
                           key={proj.uuid}
-                          type="button"
+                          role="button"
+                          tabIndex={0}
+                          aria-current={isFocused || undefined}
                           onClick={() => setFocusedProjectUuid(proj.uuid)}
-                          className={`flex items-start gap-2 p-3 text-left transition-colors ${isFocused ? "bg-[var(--accent-color)]/10" : "hover:bg-[var(--bg-hover)]"}`}
+                          onKeyDown={(e) => {
+                            if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                              e.preventDefault();
+                              setFocusedProjectUuid(proj.uuid);
+                            }
+                          }}
+                          className={`flex cursor-pointer items-center gap-3 px-4 py-3 text-left transition-colors ${isFocused ? "bg-[var(--bg-hover)]" : "hover:bg-[var(--bg-hover)]/60"}`}
                         >
-                          <span
-                            role="button"
-                            tabIndex={0}
-                            onClick={(e) => {
-                              e.stopPropagation();
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            aria-label={`Import ${proj.name}`}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={() => {
                               setClaudeSelectedProjects((prev) => {
                                 const next = new Set(prev);
                                 if (checked) { next.delete(proj.uuid); } else { next.add(proj.uuid); }
                                 return next;
                               });
                             }}
-                            onKeyDown={(e) => {
-                              if (e.key === " " || e.key === "Enter") {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                setClaudeSelectedProjects((prev) => {
-                                  const next = new Set(prev);
-                                  if (checked) { next.delete(proj.uuid); } else { next.add(proj.uuid); }
-                                  return next;
-                                });
-                              }
-                            }}
-                            className="mt-0.5 shrink-0 text-[var(--accent-color)] cursor-pointer"
-                          >
-                            {checked ? <CheckSquare size={16} /> : <Square size={16} className="text-[var(--text-muted)]" />}
-                          </span>
+                            className="h-4 w-4 shrink-0 cursor-pointer rounded accent-[var(--accent-color)]"
+                          />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
-                              <span className="truncate text-xs font-medium text-[var(--text-primary)]">{proj.name}</span>
+                              <span className={`truncate text-[13px] font-medium ${checked ? "text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}`}>{proj.name}</span>
                               {sliderDelta !== 0 && (
                                 <span
                                   className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${sliderDelta > 0 ? "bg-emerald-500/10 text-emerald-400" : "bg-amber-500/10 text-amber-400"}`}
@@ -2690,22 +2679,21 @@ export default function ImportSettingsSection() {
                                   {sliderDelta > 0 ? `+${sliderDelta}` : sliderDelta}
                                 </span>
                               )}
-                              {totalChats === 0 && (
-                                <span className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-400">no chats</span>
-                              )}
                             </div>
-                            <div className="text-[11px] text-[var(--text-muted)]">
+                            <div
+                              className="text-[11px] text-[var(--text-muted)]"
+                              title={assignedCount > 0 ? `${proj.conversation_count} from the export + ${assignedCount} assigned` : undefined}
+                            >
                               {totalChats} chat{totalChats === 1 ? "" : "s"}
-                              {assignedCount > 0 && ` (+${assignedCount} assigned)`}
                             </div>
                           </div>
-                        </button>
+                        </div>
                       );
                     })}
                   </div>
 
                   {/* ── Detail: focused project ────────────────────── */}
-                  <div className="flex-1 min-h-0 min-w-0 flex flex-col gap-2 overflow-y-auto surface-card rounded-lg p-3 w-[36%] max-w-[36%]">
+                  <div className="flex-1 min-h-0 min-w-0 flex flex-col gap-3 overflow-y-auto p-5 w-[42%] max-w-[42%]">
                     {(() => {
                       const proj = claudeProjects.find((p) => p.uuid === focusedProjectUuid);
                       if (!proj) {
@@ -2733,9 +2721,9 @@ export default function ImportSettingsSection() {
                         <>
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
-                              <div className="truncate text-sm font-medium text-[var(--text-primary)]">{proj.name}</div>
+                              <div className="truncate text-[15px] font-semibold text-[var(--text-primary)]">{proj.name}</div>
                               {generatedDescriptions[proj.uuid] && !proj.description && (
-                                <div className="mt-1 text-[11px] text-[var(--text-muted)] line-clamp-3">
+                                <div className="mt-0.5 text-xs italic text-[var(--text-muted)] line-clamp-3">
                                   <span
                                     className="mr-1 rounded bg-[var(--accent-color)]/15 px-1 py-0.5 text-[9px] text-[var(--accent-color)]"
                                     title="Written by the AI from this project's memory and chat titles. Used for matching and set as the description of the workspace this project imports into."
@@ -2746,7 +2734,7 @@ export default function ImportSettingsSection() {
                                 </div>
                               )}
                               {proj.description && (
-                                <div className="mt-1 text-[11px] text-[var(--text-muted)] line-clamp-3">{proj.description}</div>
+                                <div className="mt-0.5 text-xs italic text-[var(--text-muted)] line-clamp-3">{proj.description}</div>
                               )}
                             </div>
                           </div>
@@ -2769,7 +2757,8 @@ export default function ImportSettingsSection() {
                                     key={opt.v}
                                     type="button"
                                     onClick={() => setProjectDestinations((prev) => ({ ...prev, [proj.uuid]: { ...dest, type: opt.v, subWorkspaceId: null } }))}
-                                    className={`rounded-md border px-2 py-0.5 text-[11px] ${dest.type === opt.v ? "border-[var(--accent-color)] bg-[var(--accent-color)]/10 text-[var(--accent-color)]" : "border-[var(--border-color)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"}`}
+                                    aria-pressed={dest.type === opt.v}
+                                    className={`rounded-md border border-[var(--border-color)] px-2 py-0.5 text-[11px] ${dest.type === opt.v ? "bg-[var(--bg-elevated)] text-[var(--text-primary)]" : "text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)]"}`}
                                   >
                                     {opt.label}
                                   </button>
@@ -2815,21 +2804,21 @@ export default function ImportSettingsSection() {
                                 </div>
                               </div>
 
-                              <label className="flex items-center gap-1.5 cursor-pointer">
+                              <label className="mt-1 flex items-center gap-2.5 cursor-pointer">
                                 <input
                                   type="checkbox"
                                   checked={!!projectMemoryEnabled[proj.uuid]}
                                   disabled={!proj.has_memory}
                                   onChange={(e) => setProjectMemoryEnabled((prev) => ({ ...prev, [proj.uuid]: e.target.checked }))}
-                                  className="rounded"
+                                  className="h-4 w-4 rounded accent-[var(--accent-color)]"
                                 />
-                                <span className={`text-[11px] ${proj.has_memory ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"}`}>
+                                <span className={`text-[13px] ${proj.has_memory ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"}`}>
                                   Import project memory{!proj.has_memory ? " (none in export)" : ""}
                                 </span>
                               </label>
 
                               {projectMemoryEnabled[proj.uuid] && memoryText && (
-                                <div className="flex flex-col gap-1">
+                                <div className="-mt-1 flex flex-col gap-1 pl-[26px]">
                                   <button
                                     type="button"
                                     onClick={() => setExpandedMemories((prev) => {
@@ -2837,10 +2826,11 @@ export default function ImportSettingsSection() {
                                       if (memoryExpanded) { next.delete(proj.uuid); } else { next.add(proj.uuid); }
                                       return next;
                                     })}
-                                    className="flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+                                    aria-expanded={memoryExpanded}
+                                    className="flex items-center gap-1 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
                                   >
-                                    {memoryExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                                     Memory preview ({memoryText.length} char{memoryText.length === 1 ? "" : "s"})
+                                    {memoryExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                                   </button>
                                   {memoryExpanded && (
                                     <pre className="whitespace-pre-wrap rounded-md border border-[var(--border-color)] bg-[var(--bg-elevated)] p-2 text-[11px] text-[var(--text-secondary)] max-h-40 overflow-y-auto">
@@ -2850,15 +2840,15 @@ export default function ImportSettingsSection() {
                                 </div>
                               )}
 
-                              <label className="flex items-center gap-1.5 cursor-pointer">
+                              <label className="flex items-center gap-2.5 cursor-pointer">
                                 <input
                                   type="checkbox"
                                   checked={!!projectInstructionsEnabled[proj.uuid]}
                                   disabled={!proj.has_prompt}
                                   onChange={(e) => setProjectInstructionsEnabled((prev) => ({ ...prev, [proj.uuid]: e.target.checked }))}
-                                  className="rounded"
+                                  className="h-4 w-4 rounded accent-[var(--accent-color)]"
                                 />
-                                <span className={`text-[11px] ${proj.has_prompt ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"}`}>
+                                <span className={`text-[13px] ${proj.has_prompt ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"}`}>
                                   Import project instructions{!proj.has_prompt ? " (none in export)" : ""}
                                 </span>
                               </label>
@@ -2866,7 +2856,7 @@ export default function ImportSettingsSection() {
                               {projectInstructionsEnabled[proj.uuid] && proj.prompt_template && (() => {
                                 const instrExpanded = expandedInstructions.has(proj.uuid);
                                 return (
-                                  <div className="flex flex-col gap-1">
+                                  <div className="-mt-1 flex flex-col gap-1 pl-[26px]">
                                     <button
                                       type="button"
                                       onClick={() => setExpandedInstructions((prev) => {
@@ -2874,10 +2864,11 @@ export default function ImportSettingsSection() {
                                         if (instrExpanded) { next.delete(proj.uuid); } else { next.add(proj.uuid); }
                                         return next;
                                       })}
-                                      className="flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+                                      aria-expanded={instrExpanded}
+                                      className="flex items-center gap-1 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
                                     >
-                                      {instrExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                                       Instructions preview ({proj.prompt_template.length} char{proj.prompt_template.length === 1 ? "" : "s"})
+                                      {instrExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                                     </button>
                                     {instrExpanded && (
                                       <pre className="whitespace-pre-wrap rounded-md border border-[var(--border-color)] bg-[var(--bg-elevated)] p-2 text-[11px] text-[var(--text-secondary)] max-h-40 overflow-y-auto">
@@ -2891,29 +2882,35 @@ export default function ImportSettingsSection() {
                           )}
 
                           {/* Conversations belonging to this project (native + assigned). */}
-                          <div className="mt-2 flex flex-col gap-1">
-                            <div className="text-[11px] font-medium text-[var(--text-primary)]">
+                          <div className="mt-1 flex flex-col gap-1 border-t border-[var(--border-color)] pt-4">
+                            <div className="mb-1 text-[13px] font-semibold text-[var(--text-primary)]">
                               Conversations ({allProjectConvs.length})
                             </div>
                             {allProjectConvs.length === 0 ? (
-                              <div className="text-[11px] text-[var(--text-muted)]">
-                                No conversations linked to this project. Use the &ldquo;Unassigned&rdquo; panel below to assign chats here.
+                              <div className="text-xs text-[var(--text-muted)]">
+                                No conversations linked to this project. Assign chats here from the Conversations list below.
                               </div>
                             ) : (
-                              <div className="flex-1 min-h-0 overflow-y-auto rounded-md border border-[var(--border-color)]">
+                              <div className="flex-1 min-h-0 overflow-y-auto -mx-2">
                                 {allProjectConvs.map((conv) => (
-                                  <div key={conv.uuid} onClick={() => setFocusedConvUuid(conv.uuid)} className={`flex cursor-pointer items-center gap-2 border-b border-[var(--border-color)] px-3 py-1.5 last:border-b-0 ${focusedConvUuid === conv.uuid ? "bg-[var(--accent-color)]/10" : "hover:bg-[var(--bg-hover)]"}`}>
-                                    <div className="min-w-0 flex-1">
-                                      <div className="truncate text-[11px] text-[var(--text-primary)]">{conv.name || "Untitled"}</div>
-                                      <div className="text-[10px] text-[var(--text-muted)]">{conv.message_count} msg{conv.message_count === 1 ? "" : "s"}</div>
-                                    </div>
+                                  <div key={conv.uuid} onClick={() => setFocusedConvUuid(conv.uuid)} className={`flex cursor-pointer items-center gap-3 rounded-md px-2 py-2 ${focusedConvUuid === conv.uuid ? "bg-[var(--bg-hover)]" : "hover:bg-[var(--bg-hover)]/60"}`}>
                                     {conv._origin === "native" ? (
-                                      <span className="shrink-0 rounded bg-[var(--bg-hover)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">native</span>
+                                      // Native chats always travel with their project.
+                                      <input
+                                        type="checkbox"
+                                        checked
+                                        disabled
+                                        title="Belongs to this project in the Claude export"
+                                        aria-label={`${conv.name || "Untitled"} (native to this project)`}
+                                        className="h-4 w-4 shrink-0 rounded accent-[var(--accent-color)]"
+                                      />
                                     ) : (
                                       <input
                                         type="checkbox"
                                         checked={conv._origin === "assigned"}
-                                        className="shrink-0 rounded cursor-pointer"
+                                        title={conv._origin === "assigned" ? "Assigned here — untick to unassign" : "Suggested for this project — tick to assign"}
+                                        className="h-4 w-4 shrink-0 cursor-pointer rounded accent-[var(--accent-color)]"
+                                        onClick={(e) => e.stopPropagation()}
                                         onChange={(e) => {
                                           if (e.target.checked) {
                                             setChatAssignments((prev) => ({ ...prev, [conv.uuid]: proj.uuid }));
@@ -2933,6 +2930,10 @@ export default function ImportSettingsSection() {
                                         }}
                                       />
                                     )}
+                                    <div className="min-w-0 flex-1">
+                                      <div className="truncate text-[13px] text-[var(--text-primary)]">{conv.name || "Untitled"}</div>
+                                      <div className="text-[11px] text-[var(--text-muted)]">{conv.message_count} msg{conv.message_count === 1 ? "" : "s"}</div>
+                                    </div>
                                   </div>
                                 ))}
                               </div>
@@ -2944,10 +2945,10 @@ export default function ImportSettingsSection() {
                   </div>
 
                   {/* ── Preview: focused conversation ──────────────── */}
-                  <div className="flex-1 min-h-0 min-w-0 flex flex-col gap-2 overflow-hidden surface-card rounded-lg p-3 w-[36%] max-w-[36%]">
+                  <div className="flex-1 min-h-0 min-w-0 flex flex-col gap-2 overflow-hidden p-5 w-[32%] max-w-[32%]">
                     {(() => {
                       if (!focusedConvUuid) {
-                        return <div className="m-auto text-[11px] text-[var(--text-muted)]">Select a conversation to preview.</div>;
+                        return <div className="m-auto text-xs text-[var(--text-muted)]">Select a conversation to preview</div>;
                       }
                       const allConvs = [
                         ...Object.values(claudeConvsByProject).flat(),
@@ -3031,7 +3032,7 @@ export default function ImportSettingsSection() {
             )}
 
             {claudeIncludeConversations && claudeOrphans.length > 0 && (
-              <div className="mt-4 flex flex-col gap-2 surface-card rounded-lg p-3">
+              <div className="mt-4 flex flex-col gap-3 border-t border-[var(--border-color)] pt-5">
                 {(() => {
                   const assignedTotal = Object.values(chatAssignments).filter((p) => !!p).length;
                   const unassignedTotal = claudeOrphans.length - assignedTotal;
@@ -3044,9 +3045,30 @@ export default function ImportSettingsSection() {
                   // their destination pre-selected) so the user can see what
                   // was classified; the filter narrows to the leftovers.
                   const reviewRows = filteredReviewRows();
+                  // Rows are grouped by current destination: Claude projects in
+                  // export order, then proposed workspaces, then unassigned.
+                  const UNASSIGNED_GROUP = "__unassigned__";
+                  const groupKeyFor = (uuid: string) => chatAssignments[uuid] ?? UNASSIGNED_GROUP;
+                  const groupOrder = new Map<string, number>([
+                    ...claudeProjects.map((p, i) => [p.uuid, i] as const),
+                    ...Object.keys(proposedGroups).map((k, i) => [k, claudeProjects.length + i] as const),
+                  ]);
+                  const rankOf = (key: string) => groupOrder.get(key) ?? Number.MAX_SAFE_INTEGER;
+                  const groupCounts = new Map<string, number>();
+                  for (const c of reviewRows) {
+                    const k = groupKeyFor(c.uuid);
+                    groupCounts.set(k, (groupCounts.get(k) ?? 0) + 1);
+                  }
                   // Render cap: at 1k-10k chats a full list stalls the DOM.
                   const ROW_CAP = 300;
-                  const visibleRows = reviewRows.slice(0, ROW_CAP);
+                  const visibleRows = [...reviewRows]
+                    .sort((a, b) => rankOf(groupKeyFor(a.uuid)) - rankOf(groupKeyFor(b.uuid)))
+                    .slice(0, ROW_CAP);
+                  const toggleGroup = (key: string) => setCollapsedReviewGroups((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(key)) { next.delete(key); } else { next.add(key); }
+                    return next;
+                  });
                   return (
                     <>
                       <ImportSectionHeader
@@ -3055,39 +3077,35 @@ export default function ImportSettingsSection() {
                         onToggleIncluded={setClaudeIncludeConversations}
                         unavailable={!claudeFilesFound.conversations}
                         busy={claudeScanning || importingClaude}
-                        detail={
-                          <>
-                            {unassignedTotal} unassigned of {claudeOrphans.length} · {assignedTotal} routed to projects
-                            {claudeSkippedEmpty > 0 && (
+                        actions={
+                          <span className="flex items-baseline gap-4 text-xs text-[var(--text-muted)] tabular-nums">
+                            <span><b className="font-semibold text-[var(--text-primary)]">{claudeOrphans.length}</b> total</span>
+                            <span><b className="font-semibold text-[var(--text-primary)]">{assignedTotal}</b> assigned</span>
+                            <span><b className="font-semibold text-[var(--text-primary)]">{unassignedTotal}</b> unassigned</span>
+                            {(claudeSkippedEmpty > 0 || claudeSkippedUnreadable > 0) && (
                               <span
-                                className="ml-2"
-                                title="Claude's export contains these conversations but no content for them (no name, summary, or message text) — likely deleted or stripped chats. They cannot be identified or imported."
+                                className={`cursor-help underline decoration-dotted underline-offset-2 ${claudeSkippedUnreadable > 0 ? "text-amber-600 dark:text-amber-500" : ""}`}
+                                title={[
+                                  claudeSkippedEmpty > 0 && `${claudeSkippedEmpty} empty: the export has no content for these (no name, summary, or message text) — likely deleted or stripped chats. They cannot be identified or imported.`,
+                                  claudeSkippedUnreadable > 0 && `${claudeSkippedUnreadable} unreadable: these chat files could not be parsed and are left out. The rest of the export is unaffected; see the terminal log for the files and parse errors.`,
+                                ].filter(Boolean).join("\n\n")}
                               >
-                                · {claudeSkippedEmpty} empty skipped
+                                <b className="font-semibold">{claudeSkippedEmpty + claudeSkippedUnreadable}</b> skipped
                               </span>
                             )}
-                            {claudeSkippedUnreadable > 0 && (
-                              <span
-                                className="ml-2 text-amber-600 dark:text-amber-500"
-                                title="These chat files could not be parsed, so they are not included in this import. The rest of the export is unaffected. See the terminal log for the specific files and parse errors."
-                              >
-                                · {claudeSkippedUnreadable} unreadable
-                              </span>
-                            )}
-                            {topicCoverage && (
-                              <span className="ml-2">
-                                · topics for {topicCoverage.enriched}/{topicCoverage.total} projects
-                              </span>
-                            )}
-                          </>
+                          </span>
                         }
                       />
-                      <div className="flex items-center justify-end">
-                        <div className="flex gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                        <span className="text-xs text-[var(--text-muted)]">
+                          Assigned chats import to their pre-selected destination; the rest go to &ldquo;Unassigned Imports&rdquo;.
+                          {topicCoverage && ` Topics for ${topicCoverage.enriched}/${topicCoverage.total} projects.`}
+                        </span>
+                        <div className="flex items-center gap-3">
                           {claudeOrphans.length >= 1 && (
                             <div ref={matchModelMenuRef} className="relative">
                               {/* Split button: primary action + chevron for dropdown */}
-                              <div className="flex items-center rounded border border-[var(--border-color)] overflow-hidden">
+                              <div className="flex items-center rounded-md border border-[var(--border-color)] overflow-hidden">
                                 <button
                                   type="button"
                                   onClick={() => void runTopicMatch()}
@@ -3259,55 +3277,11 @@ export default function ImportSettingsSection() {
                           </button>
                         </div>
                       )}
-                      <div className="surface-card rounded-lg p-3">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[11px] text-[var(--text-muted)]">
-                            Assigned chats import to their pre-selected destination; the rest go to &ldquo;Unassigned Imports&rdquo;. Change any row that&rsquo;s wrong.
-                          </span>
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="search"
-                              value={rowSearch}
-                              onChange={(e) => setRowSearch(e.target.value)}
-                              placeholder="Filter conversations…"
-                              className="w-44 rounded-md border border-[var(--border-color)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-color)]"
-                            />
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setRowFilter((f) => {
-                                  // Cycle all → unassigned → changed-by-threshold → all;
-                                  // the third state is skipped when nothing has moved.
-                                  if (f === "all") { return "unassigned"; }
-                                  if (f === "unassigned") {
-                                    return Object.keys(sliderMoves).length > 0 ? "moved" : "all";
-                                  }
-                                  return "all";
-                                })
-                              }
-                              className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-secondary)] underline decoration-dotted"
-                              title="Cycle between every reviewable chat, only the still-unassigned ones, and rows changed by the last threshold adjustment"
-                            >
-                              {rowFilter === "all"
-                                ? "showing: all"
-                                : rowFilter === "unassigned"
-                                  ? "showing: unassigned only"
-                                  : "showing: changed by threshold"}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setOrphansExpanded((p) => !p)}
-                              className="flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
-                            >
-                              {orphansExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                              {reviewRows.length} conversation{reviewRows.length === 1 ? "" : "s"}
-                            </button>
-                          </div>
-                        </div>
+                      <div className="flex flex-col gap-3">
                         {claudeSuggestions.length > 0 && (
-                          <div className="mt-2 flex items-center gap-2">
+                          <div className="flex items-center gap-3">
                             <span
-                              className="text-[11px] text-[var(--text-muted)] whitespace-nowrap"
+                              className="text-xs text-[var(--text-secondary)] whitespace-nowrap"
                               title="Drag to assign unassigned chats whose best match scores at or above the threshold; raising it un-assigns only chats the slider itself assigned. Matcher and manual assignments are never demoted (the matcher decides by margin over the runner-up, a separate threshold — see the strict/balanced/loose presets). Undo restores the previous assignments."
                             >
                               Match threshold
@@ -3326,29 +3300,83 @@ export default function ImportSettingsSection() {
                               }}
                               onPointerUp={() => { sliderSnapshotTaken.current = false; }}
                               onKeyUp={() => { sliderSnapshotTaken.current = false; }}
-                              className="w-40 accent-[var(--accent-color)]"
+                              className="min-w-0 flex-1 accent-[var(--accent-color)]"
                             />
-                            <span className="w-9 text-[11px] tabular-nums text-[var(--text-secondary)]">
+                            <span className="w-10 text-right text-xs font-semibold tabular-nums text-[var(--text-primary)]">
                               {Math.round(scoreThreshold * 100)}%
                             </span>
-                            <span className="text-[11px] text-[var(--text-muted)]">
-                              {assignedTotal} assigned · {unassignedTotal} unassigned
-                              {Object.keys(sliderMoves).length > 0 && ` · ${Object.keys(sliderMoves).length} moved by last change`}
-                            </span>
+                            {Object.keys(sliderMoves).length > 0 && (
+                              <span className="text-[11px] text-[var(--text-muted)] whitespace-nowrap">
+                                {Object.keys(sliderMoves).length} moved by last change
+                              </span>
+                            )}
                             <button
                               type="button"
                               onClick={undoThresholdChange}
                               disabled={assignmentHistory.length === 0}
-                              className="ml-auto text-[11px] text-[var(--text-muted)] hover:text-[var(--text-secondary)] underline decoration-dotted disabled:opacity-40 disabled:pointer-events-none"
+                              className="text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] underline decoration-dotted underline-offset-2 disabled:opacity-40 disabled:pointer-events-none"
                               title="Restore the assignments from before the last threshold change"
                             >
                               Undo
                             </button>
                           </div>
                         )}
-                        {orphansExpanded && reviewRows.length > 0 && (
-                          <div className="mt-2 max-h-96 overflow-y-auto rounded-md border border-[var(--border-color)]">
-                            {visibleRows.map((conv) => {
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-3">
+                            <input
+                              type="search"
+                              value={rowSearch}
+                              onChange={(e) => setRowSearch(e.target.value)}
+                              placeholder="Filter conversations…"
+                              className="w-72 rounded-md border border-[var(--border-color)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-color)]"
+                            />
+                            <span className="text-xs text-[var(--text-muted)] tabular-nums">
+                              {reviewRows.length} conversation{reviewRows.length === 1 ? "" : "s"}
+                            </span>
+                          </div>
+                          <div role="group" aria-label="Show conversations" className="flex items-center rounded-lg border border-[var(--border-color)] p-0.5">
+                            {([
+                              { v: "all" as const, label: "All", title: "Every reviewable chat, grouped by destination" },
+                              { v: "unassigned" as const, label: "Unassigned", title: "Only chats still headed to Unassigned Imports" },
+                              { v: "moved" as const, label: "Changed", title: "Rows changed by the last threshold adjustment" },
+                            ]).map((opt) => (
+                              <button
+                                key={opt.v}
+                                type="button"
+                                onClick={() => setRowFilter(opt.v)}
+                                disabled={opt.v === "moved" && rowFilter !== "moved" && Object.keys(sliderMoves).length === 0}
+                                aria-pressed={rowFilter === opt.v}
+                                title={opt.title}
+                                className={`rounded-md px-3 py-1 text-xs transition-colors disabled:opacity-40 disabled:pointer-events-none ${rowFilter === opt.v ? "bg-[var(--bg-elevated)] font-medium text-[var(--text-primary)] shadow-sm" : "text-[var(--text-muted)] hover:text-[var(--text-secondary)]"}`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        {reviewRows.length > 0 && (
+                          <div className="max-h-[32rem] overflow-y-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]">
+                            {visibleRows.map((conv, rowIndex) => {
+                              const groupKey = groupKeyFor(conv.uuid);
+                              const startsGroup = rowIndex === 0 || groupKeyFor(visibleRows[rowIndex - 1].uuid) !== groupKey;
+                              const groupCollapsed = collapsedReviewGroups.has(groupKey);
+                              if (groupCollapsed && !startsGroup) { return null; }
+                              const groupCount = groupCounts.get(groupKey) ?? 0;
+                              const groupHeader = startsGroup && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleGroup(groupKey)}
+                                  aria-expanded={!groupCollapsed}
+                                  className="sticky top-0 z-10 flex w-full items-center gap-2 border-b border-[var(--border-color)] bg-[var(--bg-elevated)] px-4 py-2 text-left"
+                                >
+                                  {groupCollapsed ? <ChevronRight size={12} className="text-[var(--text-muted)]" /> : <ChevronDown size={12} className="text-[var(--text-muted)]" />}
+                                  <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                                    {groupKey === UNASSIGNED_GROUP ? "Unassigned" : nameForKey(groupKey)}
+                                  </span>
+                                  <span className="text-xs text-[var(--text-muted)]">{groupCount} chat{groupCount === 1 ? "" : "s"}</span>
+                                </button>
+                              );
+                              if (groupCollapsed) { return <div key={conv.uuid}>{groupHeader}</div>; }
                               const assigned = chatAssignments[conv.uuid] ?? null;
                               const ticked = claudeSelected.has(conv.uuid);
                               const suggestion = claudeSuggestions.find((s) => s.conversation_uuid === conv.uuid);
@@ -3361,7 +3389,8 @@ export default function ImportSettingsSection() {
                               const moveLabel = (v: string | null) => (v ? nameForKey(v) : "Unassigned");
                               return (
                                 <div key={conv.uuid} className="border-b border-[var(--border-color)] last:border-b-0">
-                                <div className={`flex items-center gap-2 px-3 py-1.5 hover:bg-[var(--bg-hover)] ${move ? "bg-[var(--accent-color)]/5" : ""}`}>
+                                {groupHeader}
+                                <div className={`flex items-center gap-3 px-4 py-2.5 hover:bg-[var(--bg-hover)]/60 ${move ? "bg-[var(--accent-color)]/5" : ""}`}>
                                   <input
                                     type="checkbox"
                                     checked={assigned !== null || ticked}
@@ -3382,12 +3411,13 @@ export default function ImportSettingsSection() {
                                         });
                                       }
                                     }}
+                                    className="h-4 w-4 shrink-0 rounded accent-[var(--accent-color)]"
                                   />
                                   <div className="flex min-w-0 flex-1 flex-col">
                                     <button
                                       type="button"
                                       onClick={() => setPreviewConvUuid(previewOpen ? null : conv.uuid)}
-                                      className="truncate text-left text-[11px] text-[var(--text-primary)] hover:underline"
+                                      className="truncate text-left text-[13px] text-[var(--text-primary)] hover:underline"
                                       title="Toggle chat preview"
                                     >
                                       {claudeLinkedUnassigned[conv.uuid] && (
@@ -3410,7 +3440,7 @@ export default function ImportSettingsSection() {
                                       {snippet && <span className="text-[var(--text-muted)]"> — {snippet}</span>}
                                     </button>
                                     {(suggestedProj || (suggestion?.alternates.length ?? 0) > 0) && (
-                                      <span className="truncate text-[10px] text-[var(--text-muted)]">
+                                      <span className="truncate text-[11px] text-[var(--text-muted)]">
                                         {suggestedProj
                                           ? `suggested: ${suggestedProj.name} (${suggestion?.reason})`
                                           : "no confident match"}
@@ -3431,7 +3461,7 @@ export default function ImportSettingsSection() {
                                   >
                                     <Eye size={12} />
                                   </button>
-                                  <div className="relative shrink-0 max-w-[180px]">
+                                  <div className="relative shrink-0 max-w-[200px]">
                                     <select
                                       value={assigned ?? ""}
                                       onChange={(e) => {
@@ -3446,7 +3476,7 @@ export default function ImportSettingsSection() {
                                           });
                                         }
                                       }}
-                                      className="w-full appearance-none cursor-pointer rounded-md border border-[var(--border-color)] bg-[var(--bg-elevated)] pl-2 pr-7 py-1 text-[11px] text-[var(--text-primary)] outline-none focus:border-[var(--accent-color)]"
+                                      className={`w-full appearance-none cursor-pointer rounded-md border border-[var(--border-color)] bg-[var(--bg-elevated)] pl-2.5 pr-7 py-1 text-xs outline-none focus:border-[var(--accent-color)] ${assigned ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"}`}
                                     >
                                       <option value="">— Unassigned —</option>
                                       <optgroup label="Claude projects">
@@ -3464,13 +3494,13 @@ export default function ImportSettingsSection() {
                                     </select>
                                     <ChevronDown size={12} className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
                                   </div>
-                                  <span className="shrink-0 text-[10px] text-[var(--text-muted)]">{conv.message_count} msg{conv.message_count === 1 ? "" : "s"}</span>
+                                  <span className="w-14 shrink-0 text-right text-xs text-[var(--text-muted)] tabular-nums">{conv.message_count} msg{conv.message_count === 1 ? "" : "s"}</span>
                                 </div>
                                 {previewOpen && (() => {
                                   const gist = conversationGist(conv);
                                   const gistIsAuto = !conv.summary?.trim() && !!gist;
                                   return (
-                                  <div className="border-t border-[var(--border-color)] bg-[var(--bg-secondary)] px-3 py-2">
+                                  <div className="border-t border-[var(--border-color)] bg-[var(--bg-primary)] px-4 py-3 pl-11">
                                     {gist && (
                                       <p className="mb-2 whitespace-pre-wrap text-[11px] italic text-[var(--text-secondary)]">
                                         {gistIsAuto && (
@@ -3515,8 +3545,8 @@ export default function ImportSettingsSection() {
 
             {/* ── Action row ───────────────────────────────────── */}
             {(claudeProjects.length > 0 || claudeOrphans.length > 0 || Object.keys(claudeLinked).length > 0) && (
-              <div className="mt-4 flex flex-col gap-2">
-                <div className="flex flex-col gap-1 surface-card rounded-lg px-3 py-2">
+              <div className="mt-4 flex flex-col gap-3 border-t border-[var(--border-color)] pt-4">
+                <div className="flex flex-col gap-1.5">
                   <label className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
                     <input
                       type="checkbox"

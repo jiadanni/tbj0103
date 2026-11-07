@@ -57,9 +57,9 @@ export function ImportSectionHeader({
           aria-hidden="true"
         />
       )}
-      <span className="text-[13px] font-semibold text-[var(--text-primary)]">{label}</span>
+      <span className="text-[15px] font-semibold text-[var(--text-primary)]">{label}</span>
       {detail != null && (
-        <span className="text-[11px] font-normal text-[var(--text-muted)] truncate">{detail}</span>
+        <span className="ml-1 text-xs font-normal text-[var(--text-muted)] truncate">{detail}</span>
       )}
     </span>
   );
@@ -67,9 +67,9 @@ export function ImportSectionHeader({
   return (
     <div
       data-testid={`import-header-${label.toLowerCase()}`}
-      className="flex items-center justify-between gap-2 border-b border-[var(--border-color)] pb-1.5"
+      className="flex items-center justify-between gap-2"
     >
-      <span className="flex items-center gap-2 min-w-0">
+      <span className="flex items-center gap-3 min-w-0">
         {hasCheckbox && (
           // Outside the disclosure button: nesting interactive controls would
           // make expanding the section also toggle it.
@@ -79,7 +79,7 @@ export function ImportSectionHeader({
             disabled={unavailable || busy}
             onChange={(e) => onToggleIncluded?.(e.target.checked)}
             aria-label={`Include ${label}`}
-            className="shrink-0 rounded"
+            className="h-4 w-4 shrink-0 rounded accent-[var(--accent-color)]"
           />
         )}
         {collapsible ? (
