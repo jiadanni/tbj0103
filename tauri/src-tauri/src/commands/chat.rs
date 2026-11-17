@@ -42,7 +42,7 @@ pub struct TokenUsageByDate {
     pub total_tokens: i64,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_chat_session(
     state: State<DbState>,
     req: CreateChatSessionRequest,
@@ -51,7 +51,7 @@ pub fn create_chat_session(
     chat_service::create_session(&conn, req)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_chat_sessions(
     state: State<DbState>,
     workspace_id: String,
@@ -84,7 +84,7 @@ pub fn list_chat_sessions(
     result
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn search_chat_sessions(
     state: State<DbState>,
     req: SearchChatSessionsRequest,
@@ -99,7 +99,7 @@ pub fn search_chat_sessions(
     )
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_history_sessions(
     state: State<DbState>,
     req: ListHistorySessionsRequest,
@@ -115,7 +115,7 @@ pub fn list_history_sessions(
     )
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_chat_session(
     state: State<DbState>,
     workspace_id: String,
@@ -125,7 +125,7 @@ pub fn get_chat_session(
     chat_service::get_session(&conn, &workspace_id, &id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_chat_session_by_id(
     state: State<DbState>,
     id: String,
@@ -134,7 +134,7 @@ pub fn get_chat_session_by_id(
     chat_service::get_session_by_id(&conn, &id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_related_chats(
     state: tauri::State<DbState>,
     req: GetRelatedChatsRequest,
@@ -183,7 +183,7 @@ pub fn get_related_chats(
     )
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_chat_session(
     auth: State<AuthState>,
     state: State<DbState>,
@@ -214,7 +214,7 @@ pub async fn hard_delete_chat_session(
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_deleted_chat_sessions(
     state: State<DbState>,
     workspace_id: String,
@@ -224,7 +224,7 @@ pub fn list_deleted_chat_sessions(
     chat_service::list_deleted(&conn, &workspace_id, include_descendants.unwrap_or(false))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn restore_chat_session(
     state: State<DbState>,
     workspace_id: String,
@@ -355,7 +355,7 @@ pub async fn retry_chat_file_sync(
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn add_message(
     state: State<DbState>,
     quick_search_state: State<QuickSearchRuntimeState>,
@@ -372,7 +372,7 @@ pub fn add_message(
     Ok(message)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_messages(
     state: State<DbState>,
     session_id: String,
@@ -396,7 +396,7 @@ pub fn get_messages(
     result
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
 pub fn update_chat_session(
     state: State<DbState>,
@@ -423,7 +423,7 @@ pub fn update_chat_session(
     )
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_token_usage_by_date(
     state: State<DbState>,
     workspace_id: String,
@@ -437,13 +437,13 @@ pub fn get_token_usage_by_date(
         .collect())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn touch_session_accessed(state: State<DbState>, session_id: String) -> Result<(), String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     chat_service::touch_accessed(&conn, &session_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_recent_sessions(
     state: State<DbState>,
     workspace_id: String,
@@ -459,7 +459,7 @@ pub fn get_recent_sessions(
     )
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn refresh_message(
     state: State<DbState>,
     session_id: String,
@@ -470,7 +470,7 @@ pub fn refresh_message(
     chat_service::refresh_message(&conn, &session_id, &message_id, &model_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_message_and_following(
     auth: State<AuthState>,
     state: State<DbState>,
@@ -482,7 +482,7 @@ pub fn delete_message_and_following(
     chat_service::delete_message_and_following(&conn, &session_id, &message_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_message_variants(
     state: State<DbState>,
     message_id: String,
@@ -491,7 +491,7 @@ pub fn get_message_variants(
     chat_service::get_message_variants(&conn, &message_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn count_sessions_per_child_workspace(
     state: State<DbState>,
     parent_workspace_id: String,
@@ -503,7 +503,7 @@ pub fn count_sessions_per_child_workspace(
 /// Forks a session at `message_id` into a new session containing every message
 /// before that point. Purely additive — the source session is left untouched,
 /// so this does not go through the destructive-ops auth gate.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn branch_chat_session(
     state: State<DbState>,
     workspace_id: String,
@@ -515,7 +515,7 @@ pub fn branch_chat_session(
     chat_service::branch_session(&mut conn, &workspace_id, &session_id, &message_id, title)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_session_branches(
     state: State<DbState>,
     workspace_id: String,
