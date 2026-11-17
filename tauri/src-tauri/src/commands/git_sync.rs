@@ -1,20 +1,13 @@
 use crate::commands::security::{require_auth_for_destructive_ops, AuthState};
 use crate::db::DbState;
 use crate::services::git_sync;
+use crate::services::settings::get_setting;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
 fn is_ssh_remote(remote_url: &str) -> bool {
     let trimmed = remote_url.trim();
     trimmed.starts_with("git@") || trimmed.starts_with("ssh://")
-}
-
-fn read_setting(conn: &rusqlite::Connection, key: &str) -> String {
-    conn.query_row(
-        "SELECT value FROM settings WHERE key = ?1",
-        [key],
-        |row| row.get::<_, String>(0),
-    ).unwrap_or_default()
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -34,7 +27,7 @@ pub struct GitSyncStatus {
 pub fn get_git_sync_status(state: State<DbState>) -> Result<GitSyncStatus, String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     
-    let device_id = read_setting(&conn, "git_sync_device_id");
+    let device_id = get_setting(&conn, "git_sync_device_id").unwrap_or_default();
     let device_branch = if device_id.is_empty() {
         String::new()
     } else {
@@ -42,15 +35,15 @@ pub fn get_git_sync_status(state: State<DbState>) -> Result<GitSyncStatus, Strin
     };
 
     Ok(GitSyncStatus {
-        enabled: read_setting(&conn, "git_sync_enabled") == "true",
-        remote_url: read_setting(&conn, "git_sync_remote_url"),
-        last_synced_at: read_setting(&conn, "git_sync_last_synced_at"),
-        last_error: read_setting(&conn, "git_sync_last_error"),
+        enabled: get_setting(&conn, "git_sync_enabled").as_deref() == Some("true"),
+        remote_url: get_setting(&conn, "git_sync_remote_url").unwrap_or_default(),
+        last_synced_at: get_setting(&conn, "git_sync_last_synced_at").unwrap_or_default(),
+        last_error: get_setting(&conn, "git_sync_last_error").unwrap_or_default(),
         device_id,
-        device_label: read_setting(&conn, "git_sync_device_label"),
+        device_label: get_setting(&conn, "git_sync_device_label").unwrap_or_default(),
         device_branch,
-        main_branch: read_setting(&conn, "git_sync_main_branch"),
-        is_main_role: read_setting(&conn, "git_sync_is_main_role") == "true",
+        main_branch: get_setting(&conn, "git_sync_main_branch").unwrap_or_default(),
+        is_main_role: get_setting(&conn, "git_sync_is_main_role").as_deref() == Some("true"),
     })
 }
 
@@ -90,13 +83,13 @@ pub async fn configure_git_sync(
     set("git_sync_last_error", "")?;
 
     if enabled {
-        let device_id = read_setting(&conn, "git_sync_device_id");
+        let device_id = get_setting(&conn, "git_sync_device_id").unwrap_or_default();
         if device_id.is_empty() {
             let new_id = uuid::Uuid::new_v4().to_string();
             set("git_sync_device_id", &new_id)?;
         }
         
-        let main_branch = read_setting(&conn, "git_sync_main_branch");
+        let main_branch = get_setting(&conn, "git_sync_main_branch").unwrap_or_default();
         if main_branch.is_empty() {
             set("git_sync_main_branch", "main")?;
         }
@@ -116,14 +109,14 @@ pub async fn trigger_git_sync(
 
     let (remote_url, device_branch, main_branch, is_main_role) = {
         let conn = state.0.get().map_err(|e| e.to_string())?;
-        if read_setting(&conn, "git_sync_enabled") != "true" {
+        if get_setting(&conn, "git_sync_enabled").as_deref() != Some("true") {
             return Err("Git sync is disabled".to_string());
         }
-        let url = read_setting(&conn, "git_sync_remote_url");
-        let device_id = read_setting(&conn, "git_sync_device_id");
+        let url = get_setting(&conn, "git_sync_remote_url").unwrap_or_default();
+        let device_id = get_setting(&conn, "git_sync_device_id").unwrap_or_default();
         let dev_branch = format!("device/{}", device_id);
-        let main_br = read_setting(&conn, "git_sync_main_branch");
-        let is_main = read_setting(&conn, "git_sync_is_main_role") == "true";
+        let main_br = get_setting(&conn, "git_sync_main_branch").unwrap_or_default();
+        let is_main = get_setting(&conn, "git_sync_is_main_role").as_deref() == Some("true");
         (url, dev_branch, main_br, is_main)
     };
 
@@ -234,7 +227,7 @@ pub async fn promote_chat_to_main(
 ) -> Result<git_sync::PromoteOutcome, String> {
     require_auth_for_destructive_ops(&auth, &state)?;
     let conn = state.0.get().map_err(|e| e.to_string())?;
-    let main_branch = read_setting(&conn, "git_sync_main_branch");
+    let main_branch = get_setting(&conn, "git_sync_main_branch").unwrap_or_default();
     if main_branch.is_empty() {
         return Err("Main branch not configured".into());
     }
@@ -254,7 +247,7 @@ pub async fn promote_all_diverged_chats(
 ) -> Result<Vec<(String, git_sync::PromoteOutcome)>, String> {
     require_auth_for_destructive_ops(&auth, &state)?;
     let conn = state.0.get().map_err(|e| e.to_string())?;
-    let main_branch = read_setting(&conn, "git_sync_main_branch");
+    let main_branch = get_setting(&conn, "git_sync_main_branch").unwrap_or_default();
     if main_branch.is_empty() {
         return Err("Main branch not configured".into());
     }

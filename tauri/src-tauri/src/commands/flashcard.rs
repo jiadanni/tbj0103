@@ -37,8 +37,7 @@ pub(crate) fn row_to_card(row: &rusqlite::Row) -> rusqlite::Result<LearningCard>
 /// so adding a column can't silently desync one query from the mapper.
 pub(crate) const CARD_COLUMNS: &str = "id, workspace_id, front, back, source_type, source_id, topic_id, ease_factor, interval, repetitions, next_review_date, last_reviewed_at, created_at, generated_by_model, kind, difficulty, difficulty_preset, difficulty_label, suspended_at";
 
-pub(crate) const INSERT_CARD_SQL: &str = "INSERT INTO learning_cards (id, workspace_id, front, back, source_type, source_id, topic_id, ease_factor, interval, repetitions, next_review_date, last_reviewed_at, created_at, generated_by_model)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)";
+pub(crate) use crate::services::flashcard_topic_service::INSERT_CARD_SQL;
 
 /// Difficulty levels used when crafting a generation prompt.
 #[derive(Debug, Clone, Copy)]

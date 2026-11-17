@@ -1,24 +1,6 @@
 use rusqlite::Connection;
 
-fn parse_setting_string(raw: String) -> String {
-    serde_json::from_str::<String>(&raw).unwrap_or(raw)
-}
-
-pub fn get_string_setting(conn: &Connection, key: &str) -> Option<String> {
-    let raw: String = conn
-        .query_row(
-            "SELECT value FROM settings WHERE key = ?1",
-            rusqlite::params![key],
-            |row| row.get(0),
-        )
-        .ok()?;
-    let value = parse_setting_string(raw).trim().to_string();
-    if value.is_empty() {
-        None
-    } else {
-        Some(value)
-    }
-}
+pub use crate::services::settings::get_string_setting;
 
 pub fn get_ollama_base_url(conn: &Connection) -> Option<String> {
     get_string_setting(conn, "ollama_base_url")

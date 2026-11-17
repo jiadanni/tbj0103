@@ -200,44 +200,7 @@ fn biometric_available() -> bool {
     }
 }
 
-pub(crate) fn get_setting(conn: &rusqlite::Connection, key: &str) -> Option<String> {
-    conn.query_row(
-        "SELECT value FROM settings WHERE key = ?1",
-        rusqlite::params![key],
-        |r| r.get(0),
-    )
-    .ok()
-}
-
-/// Read every (key, value) pair from the `settings` table in a single query.
-/// Used by `get_settings` to avoid issuing ~70 sequential SELECTs during a
-/// single command — which compounds with concurrent get_settings calls into
-/// multi-second stalls on the SQLite reader.
-pub(crate) fn load_all_settings(
-    conn: &rusqlite::Connection,
-) -> Result<std::collections::HashMap<String, String>, String> {
-    let mut stmt = conn
-        .prepare("SELECT key, value FROM settings")
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-        .map_err(|e| e.to_string())?;
-    let mut map = std::collections::HashMap::new();
-    for row in rows {
-        let (k, v) = row.map_err(|e| e.to_string())?;
-        map.insert(k, v);
-    }
-    Ok(map)
-}
-
-fn set_setting(conn: &rusqlite::Connection, key: &str, value: &str) -> Result<(), String> {
-    conn.execute(
-        "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
-        rusqlite::params![key, value],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
-}
+pub use crate::services::settings::{get_setting, load_all_settings, set_setting};
 
 fn set_json_setting<T: Serialize>(
     conn: &rusqlite::Connection,

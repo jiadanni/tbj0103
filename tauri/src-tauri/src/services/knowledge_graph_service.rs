@@ -391,7 +391,7 @@ fn load_snapshot_payload(
 /// Reads an integer setting, tolerating the codebase's inconsistent quoting of
 /// `settings.value` (bare numbers vs JSON-quoted strings).
 fn int_setting(conn: &rusqlite::Connection, key: &str, fallback: i64) -> i64 {
-    crate::commands::settings::get_setting(conn, key)
+    crate::services::settings::get_setting(conn, key)
         .and_then(|v| v.trim_matches('"').parse::<i64>().ok())
         .unwrap_or(fallback)
 }
@@ -722,7 +722,7 @@ pub(crate) fn run_scheduled_snapshot_sweep(
     conn: &rusqlite::Connection,
 ) -> Vec<(String, &'static str)> {
     let interval_hours = int_setting(conn, "roadmap_snapshot_interval_hours", 24) as f64;
-    let drift_threshold = crate::commands::settings::get_setting(conn, "roadmap_snapshot_drift_threshold")
+    let drift_threshold = crate::services::settings::get_setting(conn, "roadmap_snapshot_drift_threshold")
         .and_then(|v| v.trim_matches('"').parse::<f64>().ok())
         .filter(|t| *t > 0.0)
         .unwrap_or(0.15)

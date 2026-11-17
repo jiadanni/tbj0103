@@ -89,14 +89,14 @@ fn get_extraction_threshold(state: &DbState) -> usize {
         Ok(c) => c,
         Err(_) => return 5,
     };
-    crate::commands::settings::get_setting(&conn, "memory_extraction_threshold")
+    crate::services::settings::get_setting(&conn, "memory_extraction_threshold")
         .and_then(|v| v.parse().ok())
         .unwrap_or(5)
 }
 
 /// Read a configurable idle window from settings (default: 5 minutes).
 fn get_extraction_idle_minutes(conn: &rusqlite::Connection) -> u32 {
-    crate::commands::settings::get_setting(conn, "memory_extraction_idle_minutes")
+    crate::services::settings::get_setting(conn, "memory_extraction_idle_minutes")
         .and_then(|v| v.parse().ok())
         .unwrap_or(5)
 }
@@ -111,7 +111,7 @@ fn dedup_threshold_for(conn: &rusqlite::Connection, memory_type: &str) -> f32 {
         ),
         _ => ("memory_dedup_threshold_fact", DEFAULT_DEDUP_THRESHOLD_FACT),
     };
-    crate::commands::settings::get_setting(conn, key)
+    crate::services::settings::get_setting(conn, key)
         .and_then(|v| v.parse::<f32>().ok())
         .filter(|v| (0.0..=1.0).contains(v))
         .unwrap_or(default)

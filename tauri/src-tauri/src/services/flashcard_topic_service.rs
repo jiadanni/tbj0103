@@ -10,6 +10,9 @@ use crate::services::model_settings::get_model_for_job;
 use rusqlite::Connection;
 use std::collections::HashSet;
 
+pub const INSERT_CARD_SQL: &str = "INSERT INTO learning_cards (id, workspace_id, front, back, source_type, source_id, topic_id, ease_factor, interval, repetitions, next_review_date, last_reviewed_at, created_at, generated_by_model)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)";
+
 /// One row from the `flashcard_topics` table.
 #[derive(Debug, Clone)]
 pub struct FlashcardTopicRow {
@@ -1452,7 +1455,6 @@ mod next_due_topic_tests {
 #[cfg(test)]
 mod next_due_concept_tests {
     use super::*;
-    use crate::commands::flashcard::INSERT_CARD_SQL;
     use crate::db::test_utils::tests::setup_test_db;
 
     fn insert_ws(conn: &Connection, id: &str) {

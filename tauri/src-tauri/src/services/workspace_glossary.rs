@@ -1299,11 +1299,11 @@ pub async fn scan_sessions_for_missing_terms_with_options(
     let (enabled, max_sessions, model, ollama_url, sessions) = {
         let conn = state.0.get().map_err(|e| e.to_string())?;
         let enabled =
-            crate::commands::settings::get_setting(&conn, "hover_definition_scan_enabled")
+            crate::services::settings::get_setting(&conn, "hover_definition_scan_enabled")
                 .map(|value| value == "true")
                 .unwrap_or(true);
         let max_sessions =
-            crate::commands::settings::get_setting(&conn, "hover_definition_scan_max_sessions")
+            crate::services::settings::get_setting(&conn, "hover_definition_scan_max_sessions")
                 .and_then(|value| value.parse::<usize>().ok())
                 .unwrap_or(3);
         let model = get_model_for_job(&conn, "glossary_model");

@@ -880,7 +880,7 @@ fn has_auto_work(conn: &rusqlite::Connection, job_key: &str) -> bool {
     match job_key {
         "memory_extraction" => {
             let threshold =
-                crate::commands::settings::get_setting(conn, "memory_extraction_threshold")
+                crate::services::settings::get_setting(conn, "memory_extraction_threshold")
                     .and_then(|value| value.parse::<i64>().ok())
                     .unwrap_or(5);
             eligible_count(
@@ -933,7 +933,7 @@ fn has_auto_work(conn: &rusqlite::Connection, job_key: &str) -> bool {
         }
         "summarization" => {
             let min_messages =
-                crate::commands::settings::get_setting(conn, "summarization_min_messages")
+                crate::services::settings::get_setting(conn, "summarization_min_messages")
                     .and_then(|value| value.parse::<i64>().ok())
                     .unwrap_or(1);
             eligible_count(
@@ -1274,14 +1274,14 @@ async fn run_manual_job(
                     let Ok(conn) = pool.get() else {
                         return Vec::new();
                     };
-                    let idle = crate::commands::settings::get_setting(
+                    let idle = crate::services::settings::get_setting(
                         &conn,
                         "memory_extraction_idle_minutes",
                     )
                     .and_then(|v| v.parse::<u32>().ok())
                     .unwrap_or(5);
                     let max =
-                        crate::commands::settings::get_setting(&conn, "summarization_max_sessions")
+                        crate::services::settings::get_setting(&conn, "summarization_max_sessions")
                             .and_then(|v| v.parse::<u32>().ok())
                             .unwrap_or(5);
                     let sql = format!(
@@ -1880,7 +1880,7 @@ async fn collect_summary_sessions_for_workspaces(
             return Vec::new();
         };
         let min_messages =
-            crate::commands::settings::get_setting(&conn, "summarization_min_messages")
+            crate::services::settings::get_setting(&conn, "summarization_min_messages")
                 .and_then(|value| value.parse::<i64>().ok())
                 .unwrap_or(1);
         let mut sessions = Vec::new();
@@ -2234,7 +2234,7 @@ pub fn start_scheduler(app: AppHandle) {
                 let pool = db.0.clone();
                 tokio::task::spawn_blocking(move || -> bool {
                     let Ok(conn) = pool.get() else { return false; };
-                    let idle_minutes: u32 = crate::commands::settings::get_setting(&conn, "memory_extraction_idle_minutes")
+                    let idle_minutes: u32 = crate::services::settings::get_setting(&conn, "memory_extraction_idle_minutes")
                         .and_then(|v| v.parse().ok())
                         .unwrap_or(5);
                     let sql = format!(
@@ -2272,7 +2272,7 @@ pub fn start_scheduler(app: AppHandle) {
                     let Ok(conn) = pool.get() else {
                         return true;
                     };
-                    crate::commands::settings::get_setting(&conn, "background_inference_enabled")
+                    crate::services::settings::get_setting(&conn, "background_inference_enabled")
                         .map(|v| v == "true")
                         .unwrap_or(true)
                 })
@@ -2433,13 +2433,13 @@ pub fn start_scheduler(app: AppHandle) {
                             let Ok(conn) = pool.get() else {
                                 return (5, 5);
                             };
-                            let idle = crate::commands::settings::get_setting(
+                            let idle = crate::services::settings::get_setting(
                                 &conn,
                                 "memory_extraction_idle_minutes",
                             )
                             .and_then(|v| v.parse::<u32>().ok())
                             .unwrap_or(5);
-                            let max = crate::commands::settings::get_setting(
+                            let max = crate::services::settings::get_setting(
                                 &conn,
                                 "summarization_max_sessions",
                             )
@@ -2784,7 +2784,7 @@ pub fn start_scheduler(app: AppHandle) {
                         return 10;
                     };
                     let mins: u32 =
-                        crate::commands::settings::get_setting(&conn, "git_sync_interval_minutes")
+                        crate::services::settings::get_setting(&conn, "git_sync_interval_minutes")
                             .and_then(|v| v.parse().ok())
                             .unwrap_or(5);
                     mins.div_ceil(SCHEDULER_INTERVAL_MINUTES).max(1)
@@ -2888,7 +2888,7 @@ pub fn start_scheduler(app: AppHandle) {
                     let Ok(conn) = pool.get() else {
                         return Vec::new();
                     };
-                    let enabled = crate::commands::settings::get_setting(
+                    let enabled = crate::services::settings::get_setting(
                         &conn,
                         "roadmap_snapshot_auto_enabled",
                     )
@@ -3037,7 +3037,7 @@ fn pending_workload_for_job(
     let row: Option<(i64, i64)> = match job_key {
         "memory_extraction" => {
             let threshold =
-                crate::commands::settings::get_setting(conn, "memory_extraction_threshold")
+                crate::services::settings::get_setting(conn, "memory_extraction_threshold")
                     .and_then(|value| value.parse::<i64>().ok())
                     .unwrap_or(5);
             conn.query_row(
@@ -3069,7 +3069,7 @@ fn pending_workload_for_job(
         }
         "summarization" => {
             let min_messages =
-                crate::commands::settings::get_setting(conn, "summarization_min_messages")
+                crate::services::settings::get_setting(conn, "summarization_min_messages")
                     .and_then(|value| value.parse::<i64>().ok())
                     .unwrap_or(1);
             conn.query_row(
@@ -3247,7 +3247,7 @@ pub fn list_scheduled_statuses(
         .map(|queue| queue.iter().cloned().collect::<Vec<_>>())
         .unwrap_or_default();
     let background_enabled =
-        crate::commands::settings::get_setting(conn, "background_inference_enabled")
+        crate::services::settings::get_setting(conn, "background_inference_enabled")
             .map(|value| value == "true")
             .unwrap_or(true);
     let next_check_at = current_next_tick_at();
@@ -3407,7 +3407,7 @@ struct JobRunStats {
 
 /// Read `inference_job_runs_retention_days` setting (default 30, clamped 1..=365).
 fn run_retention_days(conn: &rusqlite::Connection) -> i64 {
-    crate::commands::settings::get_setting(conn, "inference_job_runs_retention_days")
+    crate::services::settings::get_setting(conn, "inference_job_runs_retention_days")
         .and_then(|v| v.parse::<i64>().ok())
         .map(|v| v.clamp(1, 365))
         .unwrap_or(30)

@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::db::DbState;
+use crate::services::settings::{get_setting, set_setting};
 
 const PIN_HASH_KEY: &str = "pin_passcode_hash";
 const PIN_ITERATIONS: u32 = 100_000;
@@ -177,24 +178,6 @@ pub struct SecurityStatus {
     pub touch_id_enabled: bool,
     pub biometric_available: bool,
     pub biometric_label: String,
-}
-
-fn get_setting(conn: &rusqlite::Connection, key: &str) -> Option<String> {
-    conn.query_row(
-        "SELECT value FROM settings WHERE key = ?1",
-        rusqlite::params![key],
-        |row| row.get(0),
-    )
-    .ok()
-}
-
-fn set_setting(conn: &rusqlite::Connection, key: &str, value: &str) -> Result<(), String> {
-    conn.execute(
-        "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
-        rusqlite::params![key, value],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
 }
 
 fn validate_pin(pin: &str) -> Result<(), String> {

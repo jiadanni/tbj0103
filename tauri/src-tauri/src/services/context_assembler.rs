@@ -46,14 +46,14 @@ impl RankingProfile {
 /// `memory_ranking_half_life_days` may override the profile's default decay
 /// for users who want to tune just that one knob.
 fn read_ranking_profile(conn: &Connection) -> RankingProfile {
-    let key = crate::commands::settings::get_setting(conn, "memory_ranking_profile")
+    let key = crate::services::settings::get_setting(conn, "memory_ranking_profile")
         .unwrap_or_else(|| "balanced".to_string());
     let mut profile = match key.as_str() {
         "recency" => RankingProfile::RECENCY,
         "similarity" => RankingProfile::SIMILARITY,
         _ => RankingProfile::BALANCED,
     };
-    if let Some(hl) = crate::commands::settings::get_setting(conn, "memory_ranking_half_life_days")
+    if let Some(hl) = crate::services::settings::get_setting(conn, "memory_ranking_half_life_days")
         .and_then(|v| v.parse::<f32>().ok())
         .filter(|v| *v > 0.0)
     {
