@@ -9,6 +9,7 @@ import Sidebar from "./Sidebar";
 import CommandPalette from "./CommandPalette";
 import SplitPaneLayout from "./SplitPaneLayout";
 import RouteSkeleton from "./RouteSkeleton";
+import RouteErrorBoundary from "./RouteErrorBoundary";
 import StatusBar from "./StatusBar";
 import { WorkspaceTabBar } from "./workspaceNav/WorkspaceTabBar";
 import { TopTabsNavigation, CompactSectionNavigation } from "./workspaceNav/SectionNavigation";
@@ -209,8 +210,9 @@ export default function Layout() {
 
 function AppRoutes() {
   return (
-    <Suspense fallback={<RouteSkeleton />}>
-    <Routes>
+    <RouteErrorBoundary>
+      <Suspense fallback={<RouteSkeleton />}>
+        <Routes>
       <Route path="/" element={<Navigate to="/folder" replace />} />
       <Route path="/folder" element={<FolderDashboardView />} />
       <Route path="/chat" element={<ChatView />} />
@@ -245,5 +247,6 @@ function AppRoutes() {
       <Route path="/memory" element={<Navigate to="/preferences" state={{ settingsTab: "memory" }} replace />} />
     </Routes>
     </Suspense>
+    </RouteErrorBoundary>
   );
 }

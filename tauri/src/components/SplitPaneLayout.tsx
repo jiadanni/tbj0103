@@ -6,6 +6,7 @@ import { WorkspacePaneProvider, useScopedWorkspace } from "../lib/workspacePane"
 import { MessageSquare, FileText, BarChart2, LucideIcon, FileEdit, Network, House } from "lucide-react";
 import { CompactMenuSelect } from "./CompactMenuSelect";
 import { Tooltip } from "./Tooltip";
+import RouteErrorBoundary from "./RouteErrorBoundary";
 import { api } from "../lib/api";
 import { isLinux, isWindows } from "../lib/platform";
 
@@ -155,7 +156,13 @@ function PaneViewRenderer({ view }: { view: PaneView }) {
     default:
       Content = <FolderDashboardView />;
   }
-  return <Suspense fallback={<div className="flex h-full items-center justify-center text-[var(--text-muted)] text-sm">Loading…</div>}>{Content}</Suspense>;
+  return (
+    <RouteErrorBoundary>
+      <Suspense fallback={<div className="flex h-full items-center justify-center text-[var(--text-muted)] text-sm">Loading…</div>}>
+        {Content}
+      </Suspense>
+    </RouteErrorBoundary>
+  );
 }
 
 function SplitSectionDropdown({ paneId }: { paneId: PaneId }) {
