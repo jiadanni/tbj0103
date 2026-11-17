@@ -13,7 +13,7 @@ use crate::services::workspace_hierarchy::workspace_filter_sql;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Runtime, State};
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_concept(
     state: State<DbState>,
     req: CreateConceptRequest,
@@ -48,7 +48,7 @@ pub fn create_concept(
     Ok(c)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_concepts(
     state: State<DbState>,
     workspace_id: String,
@@ -87,7 +87,7 @@ pub fn list_concepts(
     Ok(items)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_concept(state: State<DbState>, id: String) -> Result<Option<ConceptNode>, String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     let result = conn.query_row(
@@ -103,7 +103,7 @@ pub fn get_concept(state: State<DbState>, id: String) -> Result<Option<ConceptNo
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_concept(
     state: State<DbState>,
     id: String,
@@ -133,7 +133,7 @@ pub fn update_concept(
 /// may touch: review performance only ever *suggests* a rank, and the write
 /// path for that suggestion is the user accepting it here. Passing `None`
 /// clears the rank back to "never ranked".
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_concept_self_rank(
     state: State<DbState>,
     id: String,
@@ -162,7 +162,7 @@ pub fn set_concept_self_rank(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_concept(auth: State<AuthState>, state: State<DbState>, id: String) -> Result<(), String> {
     require_auth_for_destructive_ops(&auth, &state)?;
     let conn = state.0.get().map_err(|e| e.to_string())?;
@@ -181,7 +181,7 @@ pub fn delete_concept(auth: State<AuthState>, state: State<DbState>, id: String)
 ///
 /// Rejects self-links and cycles. Marks `parent_checked_at` so the auto job
 /// does not overwrite a deliberate choice on its next pass.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_concept_parent(
     state: State<DbState>,
     child_id: String,
@@ -323,7 +323,7 @@ pub fn upsert_concept_from_tag_inner(
     upsert_concept_from_tag_with_origin(conn, workspace_id, name, None)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn upsert_concept_from_tag(
     state: State<DbState>,
     workspace_id: String,
@@ -423,7 +423,7 @@ mod upsert_concept_tests {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_concept_link(
     state: State<DbState>,
     req: CreateLinkRequest,
@@ -449,7 +449,7 @@ pub fn create_concept_link(
     Ok(link)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_concept_links(
     state: State<DbState>,
     workspace_id: String,
@@ -477,7 +477,7 @@ pub fn list_concept_links(
     Ok(items)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_concept_link(auth: State<AuthState>, state: State<DbState>, id: String) -> Result<(), String> {
     require_auth_for_destructive_ops(&auth, &state)?;
     let conn = state.0.get().map_err(|e| e.to_string())?;
@@ -489,7 +489,7 @@ pub fn delete_concept_link(auth: State<AuthState>, state: State<DbState>, id: St
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_graph_stats(
     state: State<DbState>,
     workspace_id: String,
@@ -497,7 +497,7 @@ pub fn get_graph_stats(
     let conn = state.0.get().map_err(|e| e.to_string())?;
     knowledge_graph_service::compute_graph_stats(&conn, workspace_id)
 }
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_roadmap_snapshots(
     state: State<DbState>,
     workspace_id: String,
@@ -578,7 +578,7 @@ pub async fn capture_roadmap_snapshot(
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn restore_roadmap_snapshot<R: Runtime>(
     app: AppHandle<R>,
     auth: State<AuthState>,
@@ -614,7 +614,7 @@ pub fn restore_roadmap_snapshot<R: Runtime>(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_learning_path(
     state: State<DbState>,
     workspace_id: String,
@@ -627,7 +627,7 @@ pub fn get_learning_path(
 // Real-time concept extraction from arbitrary text
 // ---------------------------------------------------------------------------
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn extract_and_link_concepts(
     state: State<DbState>,
     req: ExtractConceptsRequest,
@@ -636,7 +636,7 @@ pub fn extract_and_link_concepts(
     knowledge_graph_service::extract_and_link_concepts(&conn, req)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn undo_last_analysis(
     auth: State<AuthState>,
     state: State<DbState>,
@@ -699,7 +699,7 @@ pub fn undo_last_analysis(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reset_knowledge_state<R: Runtime>(
     app: AppHandle<R>,
     auth: State<AuthState>,
@@ -716,7 +716,7 @@ pub fn reset_knowledge_state<R: Runtime>(
     Ok(result)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_change_proposals(
     state: State<DbState>,
     workspace_id: String,
@@ -745,13 +745,13 @@ pub fn list_change_proposals(
     Ok(items)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn apply_change_proposal(state: State<DbState>, id: String) -> Result<(), String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     knowledge_graph_service::apply_change_proposal(&conn, &id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn dismiss_change_proposal(state: State<DbState>, id: String) -> Result<(), String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     conn.execute(
@@ -769,7 +769,7 @@ pub struct KnowledgeSettings {
     pub confidence_threshold: f64,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_knowledge_settings(state: State<DbState>) -> Result<KnowledgeSettings, String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
 
