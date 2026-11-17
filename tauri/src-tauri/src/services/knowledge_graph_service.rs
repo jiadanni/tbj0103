@@ -1522,37 +1522,7 @@ fn resolve_reset_workspace_ids(
     }
 }
 
-fn placeholders(count: usize) -> String {
-    std::iter::repeat_n("?", count)
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
-fn count_sql(
-    conn: &rusqlite::Connection,
-    sql: &str,
-    workspace_ids: &[String],
-) -> Result<i64, String> {
-    conn.query_row(
-        sql,
-        rusqlite::params_from_iter(workspace_ids.iter().map(|s| s.as_str())),
-        |row| row.get::<_, i64>(0),
-    )
-    .map_err(|e| e.to_string())
-}
-
-fn execute_sql(
-    conn: &rusqlite::Connection,
-    sql: &str,
-    workspace_ids: &[String],
-) -> Result<i64, String> {
-    conn.execute(
-        sql,
-        rusqlite::params_from_iter(workspace_ids.iter().map(|s| s.as_str())),
-    )
-    .map(|count| count as i64)
-    .map_err(|e| e.to_string())
-}
+use crate::services::sql_util::{count_sql, execute_sql, placeholders};
 
 fn scoped_concept_subquery(in_clause: &str) -> String {
     format!("SELECT id FROM concept_nodes WHERE workspace_id IN ({in_clause})")

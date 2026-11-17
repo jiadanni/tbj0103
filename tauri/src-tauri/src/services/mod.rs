@@ -38,6 +38,7 @@ pub mod roadmap_render;
 pub mod semantic_search;
 pub mod settings;
 pub mod spaced_repetition;
+pub mod sql_util;
 pub mod summarization_service;
 pub mod topic_block_service;
 pub mod topic_signature;

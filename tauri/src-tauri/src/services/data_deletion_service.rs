@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::services::chat_file_store;
 use crate::services::chat_move_sync;
+use crate::services::sql_util::{count_sql, execute_sql, placeholders};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DataDeletionRequest {
@@ -150,17 +151,6 @@ pub fn resolve_workspaces(conn: &Connection, req: &DataDeletionRequest) -> Resul
     }
 }
 
-fn build_in_clause(ids: &[String]) -> String {
-    ids.iter()
-        .filter(|id| {
-            !id.is_empty()
-                && !id.chars().any(|c| c.is_control() || c == ';' || c == '\0')
-        })
-        .map(|id| format!("'{}'", id.replace('\'', "''")))
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
 pub fn preview_deletion(
     conn: &Connection,
     req: &DataDeletionRequest,
@@ -175,7 +165,6 @@ pub fn preview_deletion(
         });
     }
 
-    let ws_clause = build_in_clause(&workspaces);
     let cutoff_days = parse_time_filter_days(req.time_filter.as_deref());
 
     let mut category_counts = Vec::new();
@@ -183,7 +172,7 @@ pub fn preview_deletion(
     let mut total_rows = 0;
 
     for cat_id in &req.categories {
-        let (items, rows) = count_category(conn, cat_id, &ws_clause, cutoff_days)?;
+        let (items, rows) = count_category(conn, cat_id, &workspaces, cutoff_days)?;
         total_items += items;
         total_rows += rows;
         category_counts.push(DataDeletionCategoryCount {
@@ -205,9 +194,10 @@ pub fn preview_deletion(
 fn count_category(
     conn: &Connection,
     cat_id: &str,
-    ws_clause: &str,
+    workspaces: &[String],
     cutoff_days: Option<u32>,
 ) -> Result<(usize, usize), String> {
+    let in_clause = placeholders(workspaces.len());
     let time_cond = match cutoff_days {
         Some(d) => format!(" AND updated_at <= datetime('now', '-{d} days')"),
         None => String::new(),
@@ -219,55 +209,51 @@ fn count_category(
 
     match cat_id {
         "chats" => {
-            let session_count: usize = conn
-                .query_row(
-                    &format!("SELECT COUNT(*) FROM chat_sessions WHERE workspace_id IN ({ws_clause}){time_cond}"),
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
+            let session_count = count_sql(
+                conn,
+                &format!("SELECT COUNT(*) FROM chat_sessions WHERE workspace_id IN ({in_clause}){time_cond}"),
+                workspaces,
+            )
+            .unwrap_or(0) as usize;
 
-            let msg_count: usize = conn
-                .query_row(
-                    &format!(
-                        "SELECT COUNT(*) FROM messages WHERE session_id IN (
-                            SELECT id FROM chat_sessions WHERE workspace_id IN ({ws_clause}){time_cond}
-                        )"
-                    ),
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
+            let msg_count = count_sql(
+                conn,
+                &format!(
+                    "SELECT COUNT(*) FROM messages WHERE session_id IN (
+                        SELECT id FROM chat_sessions WHERE workspace_id IN ({in_clause}){time_cond}
+                    )"
+                ),
+                workspaces,
+            )
+            .unwrap_or(0) as usize;
 
-            let cit_count: usize = conn
-                .query_row(
-                    &format!(
-                        "SELECT COUNT(*) FROM citations WHERE message_id IN (
-                            SELECT id FROM messages WHERE session_id IN (
-                                SELECT id FROM chat_sessions WHERE workspace_id IN ({ws_clause}){time_cond}
-                            )
-                        )"
-                    ),
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
+            let cit_count = count_sql(
+                conn,
+                &format!(
+                    "SELECT COUNT(*) FROM citations WHERE message_id IN (
+                        SELECT id FROM messages WHERE session_id IN (
+                            SELECT id FROM chat_sessions WHERE workspace_id IN ({in_clause}){time_cond}
+                        )
+                    )"
+                ),
+                workspaces,
+            )
+            .unwrap_or(0) as usize;
 
-            let artifact_count: usize = conn
-                .query_row(
-                    &format!("SELECT COUNT(*) FROM artifacts WHERE workspace_id IN ({ws_clause}){time_cond}"),
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
+            let artifact_count = count_sql(
+                conn,
+                &format!("SELECT COUNT(*) FROM artifacts WHERE workspace_id IN ({in_clause}){time_cond}"),
+                workspaces,
+            )
+            .unwrap_or(0) as usize;
 
-            let folder_count: usize = if cutoff_days.is_none() {
-                conn.query_row(
-                    &format!("SELECT COUNT(*) FROM folders WHERE workspace_id IN ({ws_clause})"),
-                    [],
-                    |r| r.get(0),
+            let folder_count = if cutoff_days.is_none() {
+                count_sql(
+                    conn,
+                    &format!("SELECT COUNT(*) FROM folders WHERE workspace_id IN ({in_clause})"),
+                    workspaces,
                 )
-                .unwrap_or(0)
+                .unwrap_or(0) as usize
             } else {
                 0
             };
@@ -276,88 +262,82 @@ fn count_category(
             Ok((session_count, rows))
         }
         "notes" => {
-            let project_notes: usize = conn
-                .query_row(
-                    &format!("SELECT COUNT(*) FROM project_notes WHERE workspace_id IN ({ws_clause}){time_cond}"),
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
+            let project_notes = count_sql(
+                conn,
+                &format!("SELECT COUNT(*) FROM project_notes WHERE workspace_id IN ({in_clause}){time_cond}"),
+                workspaces,
+            )
+            .unwrap_or(0) as usize;
 
             let daily_time_cond = match cutoff_days {
                 Some(d) => format!(" AND (date <= date('now', '-{d} days') OR updated_at <= datetime('now', '-{d} days'))"),
                 None => String::new(),
             };
-            let daily_notes: usize = conn
-                .query_row(
-                    &format!("SELECT COUNT(*) FROM daily_notes WHERE workspace_id IN ({ws_clause}){daily_time_cond}"),
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
+            let daily_notes = count_sql(
+                conn,
+                &format!("SELECT COUNT(*) FROM daily_notes WHERE workspace_id IN ({in_clause}){daily_time_cond}"),
+                workspaces,
+            )
+            .unwrap_or(0) as usize;
 
-            let templates: usize = conn
-                .query_row(
-                    &format!("SELECT COUNT(*) FROM note_templates WHERE workspace_id IN ({ws_clause}) AND is_built_in = 0{time_cond}"),
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
+            let templates = count_sql(
+                conn,
+                &format!("SELECT COUNT(*) FROM note_templates WHERE workspace_id IN ({in_clause}) AND is_built_in = 0{time_cond}"),
+                workspaces,
+            )
+            .unwrap_or(0) as usize;
 
             let total = project_notes + daily_notes + templates;
             Ok((total, total))
         }
         "sources" => {
-            let sources_count: usize = conn
-                .query_row(
-                    &format!("SELECT COUNT(*) FROM sources WHERE workspace_id IN ({ws_clause}){time_cond}"),
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
+            let sources_count = count_sql(
+                conn,
+                &format!("SELECT COUNT(*) FROM sources WHERE workspace_id IN ({in_clause}){time_cond}"),
+                workspaces,
+            )
+            .unwrap_or(0) as usize;
 
-            let source_chunks: usize = conn
-                .query_row(
-                    &format!(
-                        "SELECT COUNT(*) FROM source_chunks WHERE source_id IN (
-                            SELECT id FROM sources WHERE workspace_id IN ({ws_clause}){time_cond}
-                        )"
-                    ),
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
+            let source_chunks = count_sql(
+                conn,
+                &format!(
+                    "SELECT COUNT(*) FROM source_chunks WHERE source_id IN (
+                        SELECT id FROM sources WHERE workspace_id IN ({in_clause}){time_cond}
+                    )"
+                ),
+                workspaces,
+            )
+            .unwrap_or(0) as usize;
 
-            let transcriptions: usize = conn
-                .query_row(
-                    &format!(
-                        "SELECT COUNT(*) FROM audio_transcriptions WHERE source_id IN (
-                            SELECT id FROM sources WHERE workspace_id IN ({ws_clause}){time_cond}
-                        )"
-                    ),
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
+            let transcriptions = count_sql(
+                conn,
+                &format!(
+                    "SELECT COUNT(*) FROM audio_transcriptions WHERE source_id IN (
+                        SELECT id FROM sources WHERE workspace_id IN ({in_clause}){time_cond}
+                    )"
+                ),
+                workspaces,
+            )
+            .unwrap_or(0) as usize;
 
-            let uploads: usize = if table_exists(conn, "uploaded_documents")? {
-                conn.query_row(
-                    &format!("SELECT COUNT(*) FROM uploaded_documents WHERE workspace_id IN ({ws_clause}){created_time_cond}"),
-                    [],
-                    |r| r.get(0),
+            let uploads = if table_exists(conn, "uploaded_documents")? {
+                count_sql(
+                    conn,
+                    &format!("SELECT COUNT(*) FROM uploaded_documents WHERE workspace_id IN ({in_clause}){created_time_cond}"),
+                    workspaces,
                 )
-                .unwrap_or(0)
+                .unwrap_or(0) as usize
             } else {
                 0
             };
 
-            let web_captures: usize = if table_exists(conn, "web_captures")? {
-                conn.query_row(
-                    &format!("SELECT COUNT(*) FROM web_captures WHERE workspace_id IN ({ws_clause}){time_cond}"),
-                    [],
-                    |r| r.get(0),
+            let web_captures = if table_exists(conn, "web_captures")? {
+                count_sql(
+                    conn,
+                    &format!("SELECT COUNT(*) FROM web_captures WHERE workspace_id IN ({in_clause}){time_cond}"),
+                    workspaces,
                 )
-                .unwrap_or(0)
+                .unwrap_or(0) as usize
             } else {
                 0
             };
@@ -367,55 +347,53 @@ fn count_category(
             Ok((items, rows))
         }
         "flashcards" => {
-            let cards: usize = conn
-                .query_row(
-                    &format!("SELECT COUNT(*) FROM learning_cards WHERE workspace_id IN ({ws_clause}){time_cond}"),
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
+            let cards = count_sql(
+                conn,
+                &format!("SELECT COUNT(*) FROM learning_cards WHERE workspace_id IN ({in_clause}){time_cond}"),
+                workspaces,
+            )
+            .unwrap_or(0) as usize;
 
-            let goals: usize = conn
-                .query_row(
-                    &format!("SELECT COUNT(*) FROM learning_goals WHERE workspace_id IN ({ws_clause}){time_cond}"),
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
+            let goals = count_sql(
+                conn,
+                &format!("SELECT COUNT(*) FROM learning_goals WHERE workspace_id IN ({in_clause}){time_cond}"),
+                workspaces,
+            )
+            .unwrap_or(0) as usize;
 
-            let topics: usize = if cutoff_days.is_none() && table_exists(conn, "flashcard_topics")? {
-                conn.query_row(
-                    &format!("SELECT COUNT(*) FROM flashcard_topics WHERE workspace_id IN ({ws_clause})"),
-                    [],
-                    |r| r.get(0),
+            let topics = if cutoff_days.is_none() && table_exists(conn, "flashcard_topics")? {
+                count_sql(
+                    conn,
+                    &format!("SELECT COUNT(*) FROM flashcard_topics WHERE workspace_id IN ({in_clause})"),
+                    workspaces,
                 )
-                .unwrap_or(0)
+                .unwrap_or(0) as usize
             } else {
                 0
             };
 
-            let quizzes: usize = if table_exists(conn, "quizzes")? {
-                conn.query_row(
-                    &format!("SELECT COUNT(*) FROM quizzes WHERE workspace_id IN ({ws_clause}){created_time_cond}"),
-                    [],
-                    |r| r.get(0),
+            let quizzes = if table_exists(conn, "quizzes")? {
+                count_sql(
+                    conn,
+                    &format!("SELECT COUNT(*) FROM quizzes WHERE workspace_id IN ({in_clause}){created_time_cond}"),
+                    workspaces,
                 )
-                .unwrap_or(0)
+                .unwrap_or(0) as usize
             } else {
                 0
             };
 
-            let quiz_questions: usize = if table_exists(conn, "quiz_questions")? {
-                conn.query_row(
+            let quiz_questions = if table_exists(conn, "quiz_questions")? {
+                count_sql(
+                    conn,
                     &format!(
                         "SELECT COUNT(*) FROM quiz_questions WHERE quiz_id IN (
-                            SELECT id FROM quizzes WHERE workspace_id IN ({ws_clause}){created_time_cond}
+                            SELECT id FROM quizzes WHERE workspace_id IN ({in_clause}){created_time_cond}
                         )"
                     ),
-                    [],
-                    |r| r.get(0),
+                    workspaces,
                 )
-                .unwrap_or(0)
+                .unwrap_or(0) as usize
             } else {
                 0
             };
@@ -425,69 +403,67 @@ fn count_category(
             Ok((items, rows))
         }
         "concepts" => {
-            let nodes: usize = conn
-                .query_row(
-                    &format!("SELECT COUNT(*) FROM concept_nodes WHERE workspace_id IN ({ws_clause}){time_cond}"),
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
+            let nodes = count_sql(
+                conn,
+                &format!("SELECT COUNT(*) FROM concept_nodes WHERE workspace_id IN ({in_clause}){time_cond}"),
+                workspaces,
+            )
+            .unwrap_or(0) as usize;
 
-            let links: usize = conn
-                .query_row(
-                    &format!(
-                        "SELECT COUNT(*) FROM concept_links WHERE source_id IN (
-                            SELECT id FROM concept_nodes WHERE workspace_id IN ({ws_clause}){time_cond}
-                        ) OR target_id IN (
-                            SELECT id FROM concept_nodes WHERE workspace_id IN ({ws_clause}){time_cond}
-                        )"
-                    ),
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
+            let links = count_sql(
+                conn,
+                &format!(
+                    "WITH scoped_concepts AS (
+                        SELECT id FROM concept_nodes WHERE workspace_id IN ({in_clause}){time_cond}
+                    )
+                    SELECT COUNT(*) FROM concept_links
+                    WHERE source_id IN (SELECT id FROM scoped_concepts)
+                       OR target_id IN (SELECT id FROM scoped_concepts)"
+                ),
+                workspaces,
+            )
+            .unwrap_or(0) as usize;
 
-            let mentions: usize = conn
-                .query_row(
-                    &format!(
-                        "SELECT COUNT(*) FROM concept_mentions WHERE concept_id IN (
-                            SELECT id FROM concept_nodes WHERE workspace_id IN ({ws_clause}){time_cond}
-                        )"
-                    ),
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
+            let mentions = count_sql(
+                conn,
+                &format!(
+                    "SELECT COUNT(*) FROM concept_mentions WHERE concept_id IN (
+                        SELECT id FROM concept_nodes WHERE workspace_id IN ({in_clause}){time_cond}
+                    )"
+                ),
+                workspaces,
+            )
+            .unwrap_or(0) as usize;
 
-            let roadmaps: usize = if table_exists(conn, "roadmap_snapshots")? {
-                conn.query_row(
-                    &format!("SELECT COUNT(*) FROM roadmap_snapshots WHERE workspace_id IN ({ws_clause}){created_time_cond}"),
-                    [],
-                    |r| r.get(0),
+            let roadmaps = if table_exists(conn, "roadmap_snapshots")? {
+                count_sql(
+                    conn,
+                    &format!("SELECT COUNT(*) FROM roadmap_snapshots WHERE workspace_id IN ({in_clause}){created_time_cond}"),
+                    workspaces,
                 )
-                .unwrap_or(0)
+                .unwrap_or(0) as usize
             } else {
                 0
             };
 
-            let stats: usize = if table_exists(conn, "graph_statistics")? {
-                conn.query_row(
-                    &format!("SELECT COUNT(*) FROM graph_statistics WHERE workspace_id IN ({ws_clause})"),
-                    [],
-                    |r| r.get(0),
+            let stats = if table_exists(conn, "graph_statistics")? {
+                count_sql(
+                    conn,
+                    &format!("SELECT COUNT(*) FROM graph_statistics WHERE workspace_id IN ({in_clause})"),
+                    workspaces,
                 )
-                .unwrap_or(0)
+                .unwrap_or(0) as usize
             } else {
                 0
             };
 
-            let proposals: usize = if table_exists(conn, "concept_change_proposals")? {
-                conn.query_row(
-                    &format!("SELECT COUNT(*) FROM concept_change_proposals WHERE workspace_id IN ({ws_clause})"),
-                    [],
-                    |r| r.get(0),
+            let proposals = if table_exists(conn, "concept_change_proposals")? {
+                count_sql(
+                    conn,
+                    &format!("SELECT COUNT(*) FROM concept_change_proposals WHERE workspace_id IN ({in_clause})"),
+                    workspaces,
                 )
-                .unwrap_or(0)
+                .unwrap_or(0) as usize
             } else {
                 0
             };
@@ -497,36 +473,35 @@ fn count_category(
             Ok((items, rows))
         }
         "memories" => {
-            let memories: usize = conn
-                .query_row(
-                    &format!("SELECT COUNT(*) FROM memories WHERE workspace_id IN ({ws_clause}){time_cond}"),
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
+            let memories = count_sql(
+                conn,
+                &format!("SELECT COUNT(*) FROM memories WHERE workspace_id IN ({in_clause}){time_cond}"),
+                workspaces,
+            )
+            .unwrap_or(0) as usize;
 
-            let embeddings: usize = if table_exists(conn, "memory_embeddings")? {
-                conn.query_row(
+            let embeddings = if table_exists(conn, "memory_embeddings")? {
+                count_sql(
+                    conn,
                     &format!(
                         "SELECT COUNT(*) FROM memory_embeddings WHERE memory_id IN (
-                            SELECT id FROM memories WHERE workspace_id IN ({ws_clause}){time_cond}
+                            SELECT id FROM memories WHERE workspace_id IN ({in_clause}){time_cond}
                         )"
                     ),
-                    [],
-                    |r| r.get(0),
+                    workspaces,
                 )
-                .unwrap_or(0)
+                .unwrap_or(0) as usize
             } else {
                 0
             };
 
-            let summaries: usize = if table_exists(conn, "memory_summaries")? {
-                conn.query_row(
-                    &format!("SELECT COUNT(*) FROM memory_summaries WHERE workspace_id IN ({ws_clause})"),
-                    [],
-                    |r| r.get(0),
+            let summaries = if table_exists(conn, "memory_summaries")? {
+                count_sql(
+                    conn,
+                    &format!("SELECT COUNT(*) FROM memory_summaries WHERE workspace_id IN ({in_clause})"),
+                    workspaces,
                 )
-                .unwrap_or(0)
+                .unwrap_or(0) as usize
             } else {
                 0
             };
@@ -536,21 +511,20 @@ fn count_category(
             Ok((items, rows))
         }
         "queue" => {
-            let queue: usize = conn
-                .query_row(
-                    &format!("SELECT COUNT(*) FROM thought_queue WHERE workspace_id IN ({ws_clause}){time_cond}"),
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
+            let queue = count_sql(
+                conn,
+                &format!("SELECT COUNT(*) FROM thought_queue WHERE workspace_id IN ({in_clause}){time_cond}"),
+                workspaces,
+            )
+            .unwrap_or(0) as usize;
 
-            let alarms: usize = if table_exists(conn, "calendar_alarms")? {
-                conn.query_row(
-                    &format!("SELECT COUNT(*) FROM calendar_alarms WHERE workspace_id IN ({ws_clause}){created_time_cond}"),
-                    [],
-                    |r| r.get(0),
+            let alarms = if table_exists(conn, "calendar_alarms")? {
+                count_sql(
+                    conn,
+                    &format!("SELECT COUNT(*) FROM calendar_alarms WHERE workspace_id IN ({in_clause}){created_time_cond}"),
+                    workspaces,
                 )
-                .unwrap_or(0)
+                .unwrap_or(0) as usize
             } else {
                 0
             };
@@ -577,7 +551,7 @@ pub fn execute_deletion(
         });
     }
 
-    let ws_clause = build_in_clause(&workspaces);
+    let in_clause = placeholders(workspaces.len());
     let cutoff_days = parse_time_filter_days(req.time_filter.as_deref());
 
     let _relocation = if req.categories.iter().any(|c| c == "chats") {
@@ -591,7 +565,7 @@ pub fn execute_deletion(
     let mut total_deleted_items = 0;
     let mut total_deleted_rows = 0;
     for cat_id in &req.categories {
-        let (items, rows) = count_category(conn, cat_id, &ws_clause, cutoff_days)?;
+        let (items, rows) = count_category(conn, cat_id, &workspaces, cutoff_days)?;
         total_deleted_items += items;
         total_deleted_rows += rows;
         category_counts.push(DataDeletionCategoryCount {
@@ -615,11 +589,14 @@ pub fn execute_deletion(
     let chat_session_ids: Vec<String> = if req.categories.iter().any(|c| c == "chats") {
         let mut stmt = conn
             .prepare(&format!(
-                "SELECT id FROM chat_sessions WHERE workspace_id IN ({ws_clause}){time_cond}"
+                "SELECT id FROM chat_sessions WHERE workspace_id IN ({in_clause}){time_cond}"
             ))
             .map_err(|e| e.to_string())?;
         let ids = stmt
-            .query_map([], |row| row.get::<_, String>(0))
+            .query_map(
+                rusqlite::params_from_iter(workspaces.iter().map(|s| s.as_str())),
+                |row| row.get::<_, String>(0),
+            )
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
@@ -649,211 +626,211 @@ pub fn execute_deletion(
                         }
                     }
 
-                    let ids_clause = build_in_clause(&chat_session_ids);
-                    tx.execute(
-                        &format!("DELETE FROM chat_sessions WHERE id IN ({ids_clause})"),
-                        [],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    let in_ids = placeholders(chat_session_ids.len());
+                    execute_sql(
+                        &tx,
+                        &format!("DELETE FROM chat_sessions WHERE id IN ({in_ids})"),
+                        &chat_session_ids,
+                    )?;
                 }
 
-                tx.execute(
-                    &format!("DELETE FROM artifacts WHERE workspace_id IN ({ws_clause}){time_cond}"),
-                    [],
-                )
-                .map_err(|e| e.to_string())?;
+                execute_sql(
+                    &tx,
+                    &format!("DELETE FROM artifacts WHERE workspace_id IN ({in_clause}){time_cond}"),
+                    &workspaces,
+                )?;
 
                 // If all sessions deleted or no time filter, clean up empty folders
                 if cutoff_days.is_none() {
-                    tx.execute(
-                        &format!("DELETE FROM folders WHERE workspace_id IN ({ws_clause})"),
-                        [],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    execute_sql(
+                        &tx,
+                        &format!("DELETE FROM folders WHERE workspace_id IN ({in_clause})"),
+                        &workspaces,
+                    )?;
                 }
             }
             "notes" => {
-                tx.execute(
-                    &format!("DELETE FROM project_notes WHERE workspace_id IN ({ws_clause}){time_cond}"),
-                    [],
-                )
-                .map_err(|e| e.to_string())?;
+                execute_sql(
+                    &tx,
+                    &format!("DELETE FROM project_notes WHERE workspace_id IN ({in_clause}){time_cond}"),
+                    &workspaces,
+                )?;
 
                 let daily_time_cond = match cutoff_days {
                     Some(d) => format!(" AND (date <= date('now', '-{d} days') OR updated_at <= datetime('now', '-{d} days'))"),
                     None => String::new(),
                 };
-                tx.execute(
-                    &format!("DELETE FROM daily_notes WHERE workspace_id IN ({ws_clause}){daily_time_cond}"),
-                    [],
-                )
-                .map_err(|e| e.to_string())?;
+                execute_sql(
+                    &tx,
+                    &format!("DELETE FROM daily_notes WHERE workspace_id IN ({in_clause}){daily_time_cond}"),
+                    &workspaces,
+                )?;
 
-                tx.execute(
-                    &format!("DELETE FROM note_templates WHERE workspace_id IN ({ws_clause}) AND is_built_in = 0{time_cond}"),
-                    [],
-                )
-                .map_err(|e| e.to_string())?;
+                execute_sql(
+                    &tx,
+                    &format!("DELETE FROM note_templates WHERE workspace_id IN ({in_clause}) AND is_built_in = 0{time_cond}"),
+                    &workspaces,
+                )?;
             }
             "sources" => {
-                tx.execute(
-                    &format!("DELETE FROM sources WHERE workspace_id IN ({ws_clause}){time_cond}"),
-                    [],
-                )
-                .map_err(|e| e.to_string())?;
+                execute_sql(
+                    &tx,
+                    &format!("DELETE FROM sources WHERE workspace_id IN ({in_clause}){time_cond}"),
+                    &workspaces,
+                )?;
 
                 if table_exists(&tx, "uploaded_documents")? {
-                    tx.execute(
-                        &format!("DELETE FROM uploaded_documents WHERE workspace_id IN ({ws_clause}){created_time_cond}"),
-                        [],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    execute_sql(
+                        &tx,
+                        &format!("DELETE FROM uploaded_documents WHERE workspace_id IN ({in_clause}){created_time_cond}"),
+                        &workspaces,
+                    )?;
                 }
 
                 if table_exists(&tx, "web_captures")? {
-                    tx.execute(
-                        &format!("DELETE FROM web_captures WHERE workspace_id IN ({ws_clause}){time_cond}"),
-                        [],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    execute_sql(
+                        &tx,
+                        &format!("DELETE FROM web_captures WHERE workspace_id IN ({in_clause}){time_cond}"),
+                        &workspaces,
+                    )?;
                 }
             }
             "flashcards" => {
-                tx.execute(
-                    &format!("DELETE FROM learning_cards WHERE workspace_id IN ({ws_clause}){time_cond}"),
-                    [],
-                )
-                .map_err(|e| e.to_string())?;
+                execute_sql(
+                    &tx,
+                    &format!("DELETE FROM learning_cards WHERE workspace_id IN ({in_clause}){time_cond}"),
+                    &workspaces,
+                )?;
 
-                tx.execute(
-                    &format!("DELETE FROM learning_goals WHERE workspace_id IN ({ws_clause}){time_cond}"),
-                    [],
-                )
-                .map_err(|e| e.to_string())?;
+                execute_sql(
+                    &tx,
+                    &format!("DELETE FROM learning_goals WHERE workspace_id IN ({in_clause}){time_cond}"),
+                    &workspaces,
+                )?;
 
                 if cutoff_days.is_none() && table_exists(&tx, "flashcard_topics")? {
-                    tx.execute(
-                        &format!("DELETE FROM flashcard_topics WHERE workspace_id IN ({ws_clause})"),
-                        [],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    execute_sql(
+                        &tx,
+                        &format!("DELETE FROM flashcard_topics WHERE workspace_id IN ({in_clause})"),
+                        &workspaces,
+                    )?;
                 }
 
                 if table_exists(&tx, "quizzes")? {
-                    tx.execute(
-                        &format!("DELETE FROM quizzes WHERE workspace_id IN ({ws_clause}){created_time_cond}"),
-                        [],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    execute_sql(
+                        &tx,
+                        &format!("DELETE FROM quizzes WHERE workspace_id IN ({in_clause}){created_time_cond}"),
+                        &workspaces,
+                    )?;
                 }
             }
             "concepts" => {
-                tx.execute(
-                    &format!("DELETE FROM concept_nodes WHERE workspace_id IN ({ws_clause}){time_cond}"),
-                    [],
-                )
-                .map_err(|e| e.to_string())?;
+                execute_sql(
+                    &tx,
+                    &format!("DELETE FROM concept_nodes WHERE workspace_id IN ({in_clause}){time_cond}"),
+                    &workspaces,
+                )?;
 
                 if table_exists(&tx, "roadmap_snapshots")? {
-                    tx.execute(
-                        &format!("DELETE FROM roadmap_snapshots WHERE workspace_id IN ({ws_clause}){created_time_cond}"),
-                        [],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    execute_sql(
+                        &tx,
+                        &format!("DELETE FROM roadmap_snapshots WHERE workspace_id IN ({in_clause}){created_time_cond}"),
+                        &workspaces,
+                    )?;
                 }
 
                 if table_exists(&tx, "graph_statistics")? {
-                    tx.execute(
-                        &format!("DELETE FROM graph_statistics WHERE workspace_id IN ({ws_clause})"),
-                        [],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    execute_sql(
+                        &tx,
+                        &format!("DELETE FROM graph_statistics WHERE workspace_id IN ({in_clause})"),
+                        &workspaces,
+                    )?;
                 }
 
                 if table_exists(&tx, "concept_change_proposals")? {
-                    tx.execute(
-                        &format!("DELETE FROM concept_change_proposals WHERE workspace_id IN ({ws_clause})"),
-                        [],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    execute_sql(
+                        &tx,
+                        &format!("DELETE FROM concept_change_proposals WHERE workspace_id IN ({in_clause})"),
+                        &workspaces,
+                    )?;
                 }
 
                 if table_exists(&tx, "blocked_topics")? {
-                    tx.execute(
-                        &format!("DELETE FROM blocked_topics WHERE workspace_id IN ({ws_clause})"),
-                        [],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    execute_sql(
+                        &tx,
+                        &format!("DELETE FROM blocked_topics WHERE workspace_id IN ({in_clause})"),
+                        &workspaces,
+                    )?;
                 }
 
                 if table_exists(&tx, "workspace_prompt_bank")? {
-                    tx.execute(
-                        &format!("DELETE FROM workspace_prompt_bank WHERE workspace_id IN ({ws_clause})"),
-                        [],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    execute_sql(
+                        &tx,
+                        &format!("DELETE FROM workspace_prompt_bank WHERE workspace_id IN ({in_clause})"),
+                        &workspaces,
+                    )?;
                 }
 
                 if table_exists(&tx, "workspace_prompt_bank_jobs")? {
-                    tx.execute(
-                        &format!("DELETE FROM workspace_prompt_bank_jobs WHERE workspace_id IN ({ws_clause})"),
-                        [],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    execute_sql(
+                        &tx,
+                        &format!("DELETE FROM workspace_prompt_bank_jobs WHERE workspace_id IN ({in_clause})"),
+                        &workspaces,
+                    )?;
                 }
 
                 if table_exists(&tx, "analyze_jobs")? {
-                    tx.execute(
-                        &format!("DELETE FROM analyze_jobs WHERE workspace_id IN ({ws_clause})"),
-                        [],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    execute_sql(
+                        &tx,
+                        &format!("DELETE FROM analyze_jobs WHERE workspace_id IN ({in_clause})"),
+                        &workspaces,
+                    )?;
                 }
 
-                tx.execute(
+                execute_sql(
+                    &tx,
                     &format!(
-                        "UPDATE workspaces SET topic_signature = '{{}}', signature_updated_at = datetime('now') WHERE id IN ({ws_clause})"
+                        "UPDATE workspaces SET topic_signature = '{{}}', signature_updated_at = datetime('now') WHERE id IN ({in_clause})"
                     ),
-                    [],
-                )
-                .map_err(|e| e.to_string())?;
+                    &workspaces,
+                )?;
             }
             "memories" => {
-                tx.execute(
-                    &format!("DELETE FROM memories WHERE workspace_id IN ({ws_clause}){time_cond}"),
-                    [],
-                )
-                .map_err(|e| e.to_string())?;
+                execute_sql(
+                    &tx,
+                    &format!("DELETE FROM memories WHERE workspace_id IN ({in_clause}){time_cond}"),
+                    &workspaces,
+                )?;
 
                 if table_exists(&tx, "memory_summaries")? {
-                    tx.execute(
-                        &format!("DELETE FROM memory_summaries WHERE workspace_id IN ({ws_clause})"),
-                        [],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    execute_sql(
+                        &tx,
+                        &format!("DELETE FROM memory_summaries WHERE workspace_id IN ({in_clause})"),
+                        &workspaces,
+                    )?;
                 }
 
                 if table_exists(&tx, "memory_summary_snapshots")? {
-                    tx.execute(
-                        &format!("DELETE FROM memory_summary_snapshots WHERE workspace_id IN ({ws_clause})"),
-                        [],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    execute_sql(
+                        &tx,
+                        &format!("DELETE FROM memory_summary_snapshots WHERE workspace_id IN ({in_clause})"),
+                        &workspaces,
+                    )?;
                 }
             }
             "queue" => {
-                tx.execute(
-                    &format!("DELETE FROM thought_queue WHERE workspace_id IN ({ws_clause}){time_cond}"),
-                    [],
-                )
-                .map_err(|e| e.to_string())?;
+                execute_sql(
+                    &tx,
+                    &format!("DELETE FROM thought_queue WHERE workspace_id IN ({in_clause}){time_cond}"),
+                    &workspaces,
+                )?;
 
                 if table_exists(&tx, "calendar_alarms")? {
-                    tx.execute(
-                        &format!("DELETE FROM calendar_alarms WHERE workspace_id IN ({ws_clause}){created_time_cond}"),
-                        [],
-                    )
-                    .map_err(|e| e.to_string())?;
+                    execute_sql(
+                        &tx,
+                        &format!("DELETE FROM calendar_alarms WHERE workspace_id IN ({in_clause}){created_time_cond}"),
+                        &workspaces,
+                    )?;
                 }
             }
             _ => {}
@@ -1212,5 +1189,64 @@ mod tests {
 
         let old_remaining: usize = conn.query_row("SELECT COUNT(*) FROM project_notes WHERE id = 'pn-1'", [], |r| r.get(0)).unwrap();
         assert_eq!(old_remaining, 0); // Old note deleted!
+    }
+
+    #[test]
+    fn test_id_with_quotes_matched_literally_and_preview_matches_execution() {
+        let mut conn = setup_test_db();
+        let temp = tempdir().unwrap();
+
+        let quoted_ws_id = "ws-'weird\"quote;drop--";
+        let other_ws_id = "ws-clean";
+
+        conn.execute(
+            "INSERT INTO workspaces (id, name) VALUES (?1, 'Quoted'), (?2, 'Other')",
+            rusqlite::params![quoted_ws_id, other_ws_id],
+        ).unwrap();
+
+        conn.execute(
+            "INSERT INTO chat_sessions (id, workspace_id, title) VALUES ('cs-q', ?1, 'Quoted Chat'), ('cs-o', ?2, 'Other Chat')",
+            rusqlite::params![quoted_ws_id, other_ws_id],
+        ).unwrap();
+
+        conn.execute(
+            "INSERT INTO messages (id, session_id, role, content) VALUES ('m-q', 'cs-q', 'user', 'hi'), ('m-o', 'cs-o', 'user', 'hi')",
+            [],
+        ).unwrap();
+
+        conn.execute(
+            "INSERT INTO project_notes (id, workspace_id, title, content) VALUES ('pn-q', ?1, 'Note Q', 'content'), ('pn-o', ?2, 'Note O', 'content')",
+            rusqlite::params![quoted_ws_id, other_ws_id],
+        ).unwrap();
+
+        let req = DataDeletionRequest {
+            scope: "workspace".into(),
+            workspace_ids: vec![quoted_ws_id.into()],
+            categories: vec!["chats".into(), "notes".into()],
+            time_filter: None,
+        };
+
+        let preview = preview_deletion(&conn, &req).unwrap();
+        assert_eq!(preview.workspace_count, 1);
+        // 1 chat session (2 rows: session + msg) + 1 note (1 row) = 2 items, 3 rows
+        assert_eq!(preview.total_items, 2);
+        assert_eq!(preview.total_rows, 3);
+
+        let result = execute_deletion(&mut conn, temp.path(), &req).unwrap();
+        assert_eq!(result.workspace_count, 1);
+        assert_eq!(result.total_deleted_items, preview.total_items);
+        assert_eq!(result.total_deleted_rows, preview.total_rows);
+
+        // Verify quoted workspace items were deleted
+        let q_chats: usize = conn.query_row("SELECT COUNT(*) FROM chat_sessions WHERE workspace_id = ?1", [quoted_ws_id], |r| r.get(0)).unwrap();
+        let q_notes: usize = conn.query_row("SELECT COUNT(*) FROM project_notes WHERE workspace_id = ?1", [quoted_ws_id], |r| r.get(0)).unwrap();
+        assert_eq!(q_chats, 0);
+        assert_eq!(q_notes, 0);
+
+        // Verify other workspace items survived
+        let o_chats: usize = conn.query_row("SELECT COUNT(*) FROM chat_sessions WHERE workspace_id = ?1", [other_ws_id], |r| r.get(0)).unwrap();
+        let o_notes: usize = conn.query_row("SELECT COUNT(*) FROM project_notes WHERE workspace_id = ?1", [other_ws_id], |r| r.get(0)).unwrap();
+        assert_eq!(o_chats, 1);
+        assert_eq!(o_notes, 1);
     }
 }
