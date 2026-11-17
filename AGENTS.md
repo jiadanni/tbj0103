@@ -51,11 +51,11 @@ If you modify a **Rust Struct** or a **TypeScript Interface**:
 3.  A task is not complete until `npm run typecheck` and `cargo check` pass project-wide.
 
 ### 4. Large File Strategy (e.g., `ChatView.tsx`, `PreferencesView.tsx`)
-Files like `src/views/ChatView.tsx` and `src/views/PreferencesView.tsx` (~6,800 lines) are critical and highly complex.
+Files like `src/views/ChatView.tsx` (~4,200 lines) and `src/views/PreferencesView.tsx` (~2,600 lines) are critical and highly complex.
 *   Before editing, read the targeted section with at least 20 lines of context.
 *   Double-check brace nesting (`{}`) after every insertion.
 *   If a feature (like file attachments or prompt polishing) is already present, DO NOT reimplement it; safely extend it.
-*   `PreferencesView.tsx` is large enough that mounting it whole in a vitest test never terminates — its test file is quarantined (see Testing). Prefer extracting new preferences UI into its own component with its own focused test over growing the monolith.
+*   `PreferencesView.tsx` is large enough that mounting it whole in a vitest test can be resource-intensive (previously quarantined, now run with allocated heap in `vite.config.ts:58-68`). Prefer extracting new preferences UI into its own component with its own focused test over growing the monolith.
 
 ### 5. AI Tooling Assumptions
 *   Never assume Ollama is running or a specific model is pulled during a test.
@@ -73,7 +73,7 @@ When adding or renaming a command:
 3. Add the command to `tauri::generate_handler![…]` in `src-tauri/src/lib.rs`.
 4. Verify all three names match exactly: Rust fn name == handler entry == string in `invoke()`.
 
-If a feature ships steps 1 + 2 but skips step 3, the UI will appear to hang on its loading state because the IPC rejects immediately and the view never leaves its `if (!data) return <Loading/>` branch. Before considering an IPC feature done, open DevTools and confirm at least one successful `[ipc] <- <command>` log line for the new command — not just that the code compiles.
+If a feature ships steps 1 + 2 but skips step 3, the UI will appear to hang on its loading state because the IPC rejects immediately and the view never leaves its `if (!data) return <Loading/>` branch. Before considering an IPC feature done, confirm execution from the UI or check DevTools (note: success lines only log above the slow threshold in `api.ts:74-76`, while errors always log) — do not assume correctness from compilation alone.
 
 **Destructive commands must call the auth gate.** Any command that deletes, imports, bulk-mutates, or resets user data must call `require_auth_for_destructive_ops(...)` from `src-tauri/src/commands/security.rs` before doing work. This is how the opt-in "strict auth mode" setting protects destructive operations — a new `delete_*` / import / wipe command that skips the call silently bypasses the lock screen for users who enabled it. See the ~33 existing gated commands (chat, workspace, memory, backup, etc.) for the pattern.
 
@@ -263,22 +263,60 @@ npm run tauri dev
 
 | Table | Scope | Notes |
 |---|---|---|
-| `workspaces` | top-level | multi-workspace support |
-| `projects` | workspace | chat containers only |
-| `notes` | workspace | daily notes + freeform |
-| `note_templates` | workspace | Markdown templates |
-| `chat_sessions` | project | single chat thread |
-| `chat_messages` | session | role: user / assistant |
-| `documents` | workspace | uploaded files |
-| `document_chunks` | document | chunked text for RAG |
-| `web_captures` | workspace | saved web pages |
-| `concept_nodes` | workspace | knowledge graph nodes |
-| `concept_links` | — | directed edges between nodes |
-| `note_links` | — | `[[wiki-link]]` backlink index |
-| `flashcards` | workspace | SM-2 spaced repetition |
-| `learning_goals` | project | milestone tracking |
-| `settings` | global | key-value store |
-| `alarms` | global | scheduled reminders |
+| `workspaces` | top-level | Multi-workspace hierarchy and configuration |
+| `folders` | workspace | Topic/project containers for chats and goals (replaces legacy `projects`) |
+| `chat_sessions` | folder / workspace | Chat thread metadata, pinned status, model configuration |
+| `messages` | session | Chat messages (role: user / assistant / system) |
+| `citations` | message | Grounded source citations linked to assistant messages |
+| `learning_goals` | folder / workspace | Milestone and learning objective progress tracking |
+| `concept_nodes` | workspace | Knowledge graph entities with confidence and self-rank |
+| `concept_links` | workspace | Directed semantic edges between concept nodes |
+| `blocked_topics` | workspace | Topics suppressed from automated knowledge extraction |
+| `concept_mentions` | session / message | Concept occurrences tracked within specific chat messages |
+| `analyze_jobs` | workspace | Background graph analysis and topic synthesis jobs |
+| `analyze_job_chunks` | job | Work batches for asynchronous graph analysis |
+| `concept_change_proposals` | workspace | Suggested concept mergers, updates, and relationship changes |
+| `graph_statistics` | workspace | Pre-computed knowledge graph analytics and metrics |
+| `roadmap_snapshots` | workspace | Historical learning roadmap snapshots |
+| `inference_job_runs` | workspace | Execution history for background LLM jobs |
+| `note_templates` | workspace | Reusable Markdown note templates |
+| `daily_notes` | workspace | Calendar-dated daily journal entries with mood score |
+| `learning_cards` | workspace | SM-2 spaced repetition flashcards deck |
+| `flashcard_topics` | workspace | Categorization topics and filters for flashcards |
+| `quizzes` | workspace | Auto-generated active recall quizzes |
+| `quiz_questions` | quiz | Quiz items with options and explanations |
+| `quiz_answers` | question | User quiz answers and mastery history |
+| `uploaded_documents` | workspace | Uploaded reference documents and source files |
+| `document_chunks` | document | Text chunks indexed for vector and keyword search |
+| `web_captures` | workspace | Saved web articles and capture snapshots |
+| `sources` | workspace | Unified ingested content sources registry |
+| `source_chunks` | source | Chunked text representations for RAG |
+| `audio_transcriptions` | workspace | Transcribed voice/audio files |
+| `project_notes` | workspace | Markdown notes attached to workspaces or folders |
+| `calendar_alarms` | global | Spaced repetition and study reminder notifications |
+| `thought_queue` | workspace | Ephemeral ideas and scratchpad items |
+| `memories` | workspace / global | Long-term memory items with evolution and supersession |
+| `workspace_glossary_terms` | workspace | Workspace-specific glossary keywords and definitions |
+| `workspace_glossary_state` | workspace | Watermark and state for automated glossary extraction |
+| `session_glossary_scan_state` | session | Processing state for session-level glossary scans |
+| `memory_summaries` | workspace | Synthesized topical memory digests |
+| `memory_summary_snapshots` | summary | Versioned snapshots of memory summaries |
+| `ai_models` | global | Registry of available local and cloud models |
+| `settings` | global | Persistent key-value application configuration |
+| `conversation_summaries` | session | Rolling summary and distilled context for chat sessions |
+| `artifacts` | workspace / session | Generated standalone artifacts (code, markdown, SVG, HTML) |
+| `artifact_embeddings` | artifact | Dense vector embeddings for artifact search |
+| `memory_embeddings` | memory | Vector embeddings for semantic memory retrieval |
+| `workspace_prompt_bank` | workspace | Reusable prompt suggestions and templates |
+| `workspace_prompt_bank_jobs` | workspace | Background extraction jobs for prompt bank suggestions |
+| `context_snapshots` | session | Assembled RAG context snapshots for inference auditing |
+| `chat_file_sync_outbox` | session | Outbox queue for disk-backed chat file synchronizations |
+| `chat_file_delete_outbox` | session | Outbox queue for pending chat file deletions |
+| `quick_search_documents` | folder / session | Cached search documents for the fast omnibox |
+| `app_logs` | global | Persistent queryable frontend and backend application logs |
+| `import_source_links` | workspace | External import provenance and deduplication links |
+| `import_destinations` | workspace | Mappings from external folders/projects to internal destinations |
+| `import_memory_links` | memory | Provenance records for imported external memories |
 
 ---
 
