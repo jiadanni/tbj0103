@@ -22,6 +22,40 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+use zeroize::Zeroizing;
+
+/// In-memory crypto key for chat file encryption.
+/// Holds a zeroizing 32-byte master key (derived once) and an optional
+/// zeroizing legacy passphrase for reading v1 PBKDF2 envelopes.
+#[derive(Clone)]
+pub struct ChatCryptoKey {
+    master_key: Zeroizing<[u8; 32]>,
+    legacy_passphrase: Option<Zeroizing<String>>,
+}
+
+impl ChatCryptoKey {
+    pub fn from_passphrase(passphrase: &str) -> Self {
+        Self {
+            master_key: derive_master_key(passphrase),
+            legacy_passphrase: Some(Zeroizing::new(passphrase.to_string())),
+        }
+    }
+
+    pub fn from_master_key(master_key: [u8; 32]) -> Self {
+        Self {
+            master_key: Zeroizing::new(master_key),
+            legacy_passphrase: None,
+        }
+    }
+
+    pub fn master_key(&self) -> &[u8; 32] {
+        &self.master_key
+    }
+
+    pub fn legacy_passphrase(&self) -> Option<&str> {
+        self.legacy_passphrase.as_deref().map(|s| s.as_str())
+    }
+}
 
 pub mod account_memory;
 pub mod claude_v2;
@@ -338,7 +372,7 @@ pub fn sync_session_files_for_hierarchy_change(
     chats_dir: &Path,
     session_ids: &[String],
     previous_paths: &HashMap<String, SessionFileVariants>,
-    passphrase: Option<&str>,
+    crypto_key: Option<&ChatCryptoKey>,
 ) -> Result<(), String> {
     // Validate the complete batch before writing even its first session,
     // caching the resolved variants so we don't re-query per session below.
@@ -355,7 +389,7 @@ pub fn sync_session_files_for_hierarchy_change(
     for session_id in session_ids {
         let writer = session_file_writer_lock(session_id)?;
         let _guard = writer.lock().map_err(|_| "Chat file writer is poisoned")?;
-        write_session_file_locked(conn, chats_dir, session_id, passphrase)?;
+        write_session_file_locked(conn, chats_dir, session_id, crypto_key)?;
 
         if let (Some(previous), Some(current_paths)) = (
             previous_paths.get(session_id),
@@ -369,8 +403,33 @@ pub fn sync_session_files_for_hierarchy_change(
     Ok(())
 }
 
-/// Derive a 256-bit AES key from a passphrase + random salt using PBKDF2-SHA256.
-fn derive_key(passphrase: &str, salt: &[u8]) -> [u8; 32] {
+/// Derive a 256-bit master key from a passphrase once using PBKDF2-SHA256 with a fixed domain salt.
+pub fn derive_master_key(passphrase: &str) -> Zeroizing<[u8; 32]> {
+    use pbkdf2::pbkdf2_hmac;
+    use sha2::Sha256;
+    let mut key = Zeroizing::new([0u8; 32]);
+    pbkdf2_hmac::<Sha256>(
+        passphrase.as_bytes(),
+        b"aetherium-chat-file-master-key-v2",
+        100_000,
+        &mut *key,
+    );
+    key
+}
+
+/// Derive a per-file 256-bit key from the master key + random salt using HKDF-SHA256.
+pub fn derive_file_key_v2(master_key: &[u8; 32], salt: &[u8]) -> Zeroizing<[u8; 32]> {
+    use hkdf::Hkdf;
+    use sha2::Sha256;
+    let hk = Hkdf::<Sha256>::new(Some(salt), master_key);
+    let mut key = Zeroizing::new([0u8; 32]);
+    hk.expand(b"aetherium-chat-file-v2", &mut *key)
+        .expect("32 bytes is valid length for HKDF-SHA256");
+    key
+}
+
+/// Legacy v1 PBKDF2 per-file key derivation.
+fn derive_legacy_key(passphrase: &str, salt: &[u8]) -> [u8; 32] {
     use pbkdf2::pbkdf2_hmac;
     use sha2::Sha256;
     let mut key = [0u8; 32];
@@ -433,23 +492,23 @@ pub fn write_session_file(
     conn: &Connection,
     chats_dir: &Path,
     session_id: &str,
-    passphrase: Option<&str>,
+    crypto_key: Option<&ChatCryptoKey>,
 ) -> Result<(), String> {
     let writer = session_file_writer_lock(session_id)?;
     let _guard = writer.lock().map_err(|_| "Chat file writer is poisoned")?;
-    write_session_file_locked(conn, chats_dir, session_id, passphrase)
+    write_session_file_locked(conn, chats_dir, session_id, crypto_key)
 }
 
 fn write_session_file_locked(
     conn: &Connection,
     chats_dir: &Path,
     session_id: &str,
-    passphrase: Option<&str>,
+    crypto_key: Option<&ChatCryptoKey>,
 ) -> Result<(), String> {
     validate_session_id(session_id)?;
     let variants = session_file_variants_for_session(conn, chats_dir, session_id);
     validate_session_file_variants(chats_dir, &variants, session_id)?;
-    let target_path = if passphrase.is_some() {
+    let target_path = if crypto_key.is_some() {
         variants.encrypted.clone()
     } else {
         variants.plain.clone()
@@ -461,7 +520,7 @@ fn write_session_file_locked(
     let data = load_from_db(conn, session_id)?;
     let json_bytes = serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?;
 
-    if let Some(pass) = passphrase {
+    if let Some(key) = crypto_key {
         use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng};
         use aes_gcm::Aes256Gcm;
 
@@ -470,8 +529,8 @@ fn write_session_file_locked(
         OsRng.fill_bytes(&mut salt);
 
         let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
-        let key = derive_key(pass, &salt);
-        let cipher = Aes256Gcm::new(aes_gcm::Key::<Aes256Gcm>::from_slice(&key));
+        let file_key = derive_file_key_v2(key.master_key(), &salt);
+        let cipher = Aes256Gcm::new(aes_gcm::Key::<Aes256Gcm>::from_slice(&*file_key));
 
         let ciphertext = cipher
             .encrypt(&nonce, json_bytes.as_ref())
@@ -479,7 +538,7 @@ fn write_session_file_locked(
 
         let envelope = EncryptedFile {
             encrypted: true,
-            version: 1,
+            version: 2,
             salt: B64.encode(salt),
             nonce: B64.encode(nonce.as_slice()),
             ciphertext: B64.encode(&ciphertext),
@@ -527,13 +586,16 @@ pub fn delete_session_file_variants(
 }
 
 /// Read and optionally decrypt a chat JSON file.
-pub fn read_session_file(path: &Path, passphrase: Option<&str>) -> Result<ChatFileData, String> {
+pub fn read_session_file(
+    path: &Path,
+    crypto_key: Option<&ChatCryptoKey>,
+) -> Result<ChatFileData, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
 
     if value.get("encrypted").and_then(|v| v.as_bool()) == Some(true) {
-        let pass =
-            passphrase.ok_or_else(|| "Passphrase required to open encrypted chat".to_string())?;
+        let key = crypto_key
+            .ok_or_else(|| "Encryption key required to open encrypted chat".to_string())?;
         let ef: EncryptedFile = serde_json::from_value(value).map_err(|e| e.to_string())?;
 
         use aes_gcm::aead::{Aead, KeyInit};
@@ -543,8 +605,17 @@ pub fn read_session_file(path: &Path, passphrase: Option<&str>) -> Result<ChatFi
         let nonce_bytes = B64.decode(&ef.nonce).map_err(|e| e.to_string())?;
         let ciphertext = B64.decode(&ef.ciphertext).map_err(|e| e.to_string())?;
 
-        let key = derive_key(pass, &salt);
-        let cipher = Aes256Gcm::new(aes_gcm::Key::<Aes256Gcm>::from_slice(&key));
+        let cipher = if ef.version >= 2 {
+            let file_key = derive_file_key_v2(key.master_key(), &salt);
+            Aes256Gcm::new(aes_gcm::Key::<Aes256Gcm>::from_slice(&*file_key))
+        } else {
+            let pass = key.legacy_passphrase().ok_or_else(|| {
+                "Legacy encrypted chat (v1) requires original passphrase for migration".to_string()
+            })?;
+            let file_key = derive_legacy_key(pass, &salt);
+            Aes256Gcm::new(aes_gcm::Key::<Aes256Gcm>::from_slice(&file_key))
+        };
+
         let nonce = Nonce::from_slice(&nonce_bytes);
         let plain = cipher
             .decrypt(nonce, ciphertext.as_ref())
@@ -562,9 +633,9 @@ pub fn import_session_from_file(
     path: &Path,
     workspace_id: &str,
     folder_id: &str,
-    passphrase: Option<&str>,
+    crypto_key: Option<&ChatCryptoKey>,
 ) -> Result<String, String> {
-    let data = read_session_file(path, passphrase)?;
+    let data = read_session_file(path, crypto_key)?;
     let session_id = uuid::Uuid::new_v4().to_string();
     conn.execute(
         "INSERT INTO chat_sessions
@@ -1142,8 +1213,8 @@ pub fn reconcile_chat_data(
 /// Returns the number of files re-written.
 pub fn reencrypt_all_files(
     chats_dir: &Path,
-    old_passphrase: Option<&str>,
-    new_passphrase: Option<&str>,
+    old_crypto_key: Option<&ChatCryptoKey>,
+    new_crypto_key: Option<&ChatCryptoKey>,
 ) -> Result<usize, String> {
     validate_store_path(chats_dir, chats_dir)?;
     if !chats_dir.exists() {
@@ -1168,7 +1239,7 @@ pub fn reencrypt_all_files(
         validate_store_file(chats_dir, &plain)?;
         validate_store_file(chats_dir, &encrypted)?;
         // Retain the legacy behavior of skipping unreadable chat files.
-        if let Ok(data) = read_session_file(&path, old_passphrase) {
+        if let Ok(data) = read_session_file(&path, old_crypto_key) {
             validate_session_id(&data.id)?;
             sessions.push((path.clone(), plain, encrypted, stem.to_string()));
         }
@@ -1179,13 +1250,13 @@ pub fn reencrypt_all_files(
         let _guard = writer.lock().map_err(|_| "Chat file writer is poisoned")?;
         validate_store_file(chats_dir, &path)?;
         // A writer may have replaced this file since the batch preflight.
-        let Ok(data) = read_session_file(&path, old_passphrase) else {
+        let Ok(data) = read_session_file(&path, old_crypto_key) else {
             continue;
         };
         validate_session_id(&data.id)?;
         let json_bytes = serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?;
 
-        if let Some(pass) = new_passphrase {
+        if let Some(key) = new_crypto_key {
             use aes_gcm::aead::rand_core::RngCore;
             use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng};
             use aes_gcm::Aes256Gcm;
@@ -1193,14 +1264,14 @@ pub fn reencrypt_all_files(
             let mut salt = [0u8; 16];
             OsRng.fill_bytes(&mut salt);
             let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
-            let key = derive_key(pass, &salt);
-            let cipher = Aes256Gcm::new(aes_gcm::Key::<Aes256Gcm>::from_slice(&key));
+            let file_key = derive_file_key_v2(key.master_key(), &salt);
+            let cipher = Aes256Gcm::new(aes_gcm::Key::<Aes256Gcm>::from_slice(&*file_key));
             let ciphertext = cipher
                 .encrypt(&nonce, json_bytes.as_ref())
                 .map_err(|e| format!("Encryption failed: {e}"))?;
             let envelope = EncryptedFile {
                 encrypted: true,
-                version: 1,
+                version: 2,
                 salt: B64.encode(salt),
                 nonce: B64.encode(nonce.as_slice()),
                 ciphertext: B64.encode(&ciphertext),
@@ -2361,10 +2432,11 @@ mod tests {
         let path = root.join("Workspace/demo-chat-1.json");
         assert_eq!(read_session_file(&path, None).unwrap().id, "demo-chat-1");
         assert!(!legacy.exists());
-        write_session_file(&conn, root, "demo-chat-1", Some("test-passphrase")).unwrap();
+        let test_key = ChatCryptoKey::from_passphrase("test-passphrase");
+        write_session_file(&conn, root, "demo-chat-1", Some(&test_key)).unwrap();
         assert!(!path.exists());
         assert_eq!(
-            read_session_file(&root.join("Workspace/demo-chat-1.json.enc"), Some("test-passphrase"))
+            read_session_file(&root.join("Workspace/demo-chat-1.json.enc"), Some(&test_key))
                 .unwrap().id,
             "demo-chat-1"
         );
@@ -2408,9 +2480,10 @@ mod tests {
         let dir = path_test_dir();
         let root = dir.path();
         write_session_file(&path_test_db("legacy-chat"), root, "legacy-chat", None).unwrap();
-        assert_eq!(reencrypt_all_files(root, None, Some("test-passphrase")).unwrap(), 1);
+        let test_key = ChatCryptoKey::from_passphrase("test-passphrase");
+        assert_eq!(reencrypt_all_files(root, None, Some(&test_key)).unwrap(), 1);
         assert!(!root.join("Workspace/legacy-chat.json").exists());
-        assert_eq!(reencrypt_all_files(root, Some("test-passphrase"), None).unwrap(), 1);
+        assert_eq!(reencrypt_all_files(root, Some(&test_key), None).unwrap(), 1);
         assert!(!root.join("Workspace/legacy-chat.json.enc").exists());
         assert_eq!(
             read_session_file(&root.join("Workspace/legacy-chat.json"), None).unwrap().id,
@@ -2419,6 +2492,89 @@ mod tests {
         let names: Vec<_> = std::fs::read_dir(root.join("Workspace"))
             .unwrap().map(|entry| entry.unwrap().file_name()).collect();
         assert_eq!(names, ["legacy-chat.json"]);
+    }
+
+    #[test]
+    fn test_v2_envelope_encryption_roundtrip() {
+        let dir = path_test_dir();
+        let root = dir.path();
+        let conn = path_test_db("test-session-v2");
+        let key = ChatCryptoKey::from_passphrase("super-secret-passphrase");
+        write_session_file(&conn, root, "test-session-v2", Some(&key)).unwrap();
+
+        let enc_file = root.join("Workspace/test-session-v2.json.enc");
+        assert!(enc_file.exists());
+
+        // Verify that the file on disk is an EncryptedFile with version: 2
+        let raw_bytes = std::fs::read(&enc_file).unwrap();
+        let envelope: EncryptedFile = serde_json::from_slice(&raw_bytes).unwrap();
+        assert_eq!(envelope.version, 2);
+        assert!(envelope.encrypted);
+
+        // Verify decrypt with key
+        let decrypted = read_session_file(&enc_file, Some(&key)).unwrap();
+        assert_eq!(decrypted.id, "test-session-v2");
+
+        // Verify decrypt with wrong key fails
+        let wrong_key = ChatCryptoKey::from_passphrase("wrong-passphrase");
+        assert!(read_session_file(&enc_file, Some(&wrong_key)).is_err());
+    }
+
+    #[test]
+    fn test_v1_envelope_backward_compatibility_and_upgrade_to_v2() {
+        use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng};
+        use aes_gcm::Aes256Gcm;
+        use aes_gcm::aead::rand_core::RngCore;
+
+        let dir = path_test_dir();
+        let root = dir.path();
+        let conn = path_test_db("test-session-v1");
+
+        // Write a mock v1 encrypted envelope manually
+        let data = load_from_db(&conn, "test-session-v1").unwrap();
+        let json_bytes = serde_json::to_vec_pretty(&data).unwrap();
+        let passphrase = "legacy-passphrase";
+
+        let mut salt = [0u8; 16];
+        OsRng.fill_bytes(&mut salt);
+        let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+        let key_bytes = derive_legacy_key(passphrase, &salt);
+        let cipher = Aes256Gcm::new(aes_gcm::Key::<Aes256Gcm>::from_slice(&key_bytes));
+        let ciphertext = cipher.encrypt(&nonce, json_bytes.as_ref()).unwrap();
+
+        let envelope_v1 = EncryptedFile {
+            encrypted: true,
+            version: 1,
+            salt: B64.encode(salt),
+            nonce: B64.encode(nonce.as_slice()),
+            ciphertext: B64.encode(&ciphertext),
+        };
+        let ws_dir = root.join("Workspace");
+        std::fs::create_dir_all(&ws_dir).unwrap();
+        let enc_file = ws_dir.join("test-session-v1.json.enc");
+        std::fs::write(&enc_file, serde_json::to_vec_pretty(&envelope_v1).unwrap()).unwrap();
+
+        // 1. Reading with a ChatCryptoKey derived from the legacy passphrase succeeds
+        let crypto_key = ChatCryptoKey::from_passphrase(passphrase);
+        let decrypted = read_session_file(&enc_file, Some(&crypto_key)).unwrap();
+        assert_eq!(decrypted.id, "test-session-v1");
+
+        // 2. Reading with a ChatCryptoKey without legacy passphrase fails with helpful error
+        let master_key_only = ChatCryptoKey::from_master_key(*crypto_key.master_key());
+        let err = read_session_file(&enc_file, Some(&master_key_only)).unwrap_err();
+        assert!(err.contains("requires original passphrase"));
+
+        // 3. Re-encrypting upgrades the file to version 2
+        let count = reencrypt_all_files(root, Some(&crypto_key), Some(&crypto_key)).unwrap();
+        assert_eq!(count, 1);
+
+        let upgraded_bytes = std::fs::read(&enc_file).unwrap();
+        let upgraded_envelope: EncryptedFile = serde_json::from_slice(&upgraded_bytes).unwrap();
+        assert_eq!(upgraded_envelope.version, 2);
+
+        // 4. Now master_key_only CAN decrypt because it is version 2!
+        let decrypted_v2 = read_session_file(&enc_file, Some(&master_key_only)).unwrap();
+        assert_eq!(decrypted_v2.id, "test-session-v1");
     }
 
     #[cfg(unix)]

@@ -36,8 +36,8 @@ pub fn update_folder(
     crypto: State<ChatCryptoState>,
 ) -> Result<(), String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
-    let pass = crypto.0.lock().map_err(|e| e.to_string())?.clone();
-    folder_service::update(&conn, req, &chats_dir_state.0, pass.as_deref())
+    let crypto_key = crypto.0.lock().map_err(|e| e.to_string())?.clone();
+    folder_service::update(&conn, req, &chats_dir_state.0, crypto_key.as_ref())
 }
 
 #[tauri::command(async)]
@@ -58,13 +58,13 @@ pub fn move_folder_to_workspace(
 ) -> Result<Folder, String> {
     require_auth_for_destructive_ops(&auth, &state)?;
     let mut conn = state.0.get().map_err(|e| e.to_string())?;
-    let pass = crypto.0.lock().map_err(|e| e.to_string())?.clone();
+    let crypto_key = crypto.0.lock().map_err(|e| e.to_string())?.clone();
     folder_service::move_to_workspace(
         &mut conn,
         &folder_id,
         &target_workspace_id,
         &chats_dir_state.0,
-        pass.as_deref(),
+        crypto_key.as_ref(),
     )
 }
 

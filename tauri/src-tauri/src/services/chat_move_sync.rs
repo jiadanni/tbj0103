@@ -140,16 +140,16 @@ pub fn sync_deletions(conn: &Connection, chats_dir: &Path) -> Result<(), String>
 pub fn sync_pending(
     conn: &Connection,
     chats_dir: &Path,
-    passphrase: Option<&str>,
+    crypto_key: Option<&chat_file_store::ChatCryptoKey>,
 ) -> FileSyncStatus {
     let deletions = sync_deletions(conn, chats_dir);
-    let moves = drain_with(conn, passphrase, |session_id, previous| {
+    let moves = drain_with(conn, crypto_key, |session_id, previous| {
         chat_file_store::sync_session_files_for_hierarchy_change(
             conn,
             chats_dir,
             &[session_id.to_string()],
             &HashMap::from([(session_id.to_string(), previous)]),
-            passphrase,
+            crypto_key,
         )
     });
     let result = match (moves, deletions) {
@@ -171,7 +171,7 @@ pub fn sync_pending(
 
 fn drain_with(
     conn: &Connection,
-    passphrase: Option<&str>,
+    crypto_key: Option<&chat_file_store::ChatCryptoKey>,
     mut sync: impl FnMut(&str, SessionFileVariants) -> Result<(), String>,
 ) -> Result<(), String> {
     if !conn.is_autocommit() {
@@ -211,7 +211,7 @@ fn drain_with(
                 Some("false") => false,
                 _ => required,
             };
-            if required && passphrase.is_none() {
+            if required && crypto_key.is_none() {
                 return Err(
                     "Chat encryption key is unavailable; encrypted files were preserved".into(),
                 );
@@ -417,6 +417,7 @@ mod tests {
         enqueue(&tx, &previous, true).unwrap();
         tx.commit().unwrap();
         assert!(drain_with(&conn, None, |_, _| panic!("Must not write plaintext")).is_err());
-        drain_with(&conn, Some("test-only-key"), |_, _| Ok(())).unwrap();
+        let test_key = chat_file_store::ChatCryptoKey::from_passphrase("test-only-key");
+        drain_with(&conn, Some(&test_key), |_, _| Ok(())).unwrap();
     }
 }

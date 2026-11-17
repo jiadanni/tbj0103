@@ -8,9 +8,9 @@ use serde::Serialize;
 use std::process::Command;
 use tauri::{AppHandle, Emitter, Runtime, State};
 
-/// In-memory passphrase state — populated at startup from keyring if
+/// In-memory crypto key state — populated at startup from keyring if
 /// encryption is enabled, or when the user calls `setup_chat_encryption`.
-pub struct ChatCryptoState(pub std::sync::Mutex<Option<String>>);
+pub struct ChatCryptoState(pub std::sync::Mutex<Option<chat_file_store::ChatCryptoKey>>);
 
 /// Immutable path to the chats directory (app_data/chats/).
 pub struct ChatsDirState(pub std::path::PathBuf);
@@ -322,16 +322,18 @@ pub async fn setup_chat_encryption(
         return Err("Passphrase must not be empty".to_string());
     }
     let chats_dir = chats_dir_state.0.clone();
-    let old_pass = crypto.0.lock().map_err(|e| e.to_string())?.clone();
+    let old_key = crypto.0.lock().map_err(|e| e.to_string())?.clone();
     let pool = db_state.0.clone();
     let passphrase_clone = passphrase.clone();
+    let new_key = chat_file_store::ChatCryptoKey::from_passphrase(&passphrase);
+    let new_key_clone = new_key.clone();
 
     let count = tokio::task::spawn_blocking(move || {
         // Re-encrypt / encrypt all existing files
         let count = chat_file_store::reencrypt_all_files(
             &chats_dir,
-            old_pass.as_deref(),
-            Some(&passphrase_clone),
+            old_key.as_ref(),
+            Some(&new_key_clone),
         )?;
 
         // Persist new passphrase
@@ -346,7 +348,7 @@ pub async fn setup_chat_encryption(
         .map_err(|e| e.to_string())?;
 
         // Sync any sessions that don't yet have a file
-        sync_all_to_files_internal(&conn, &chats_dir, Some(&passphrase_clone))?;
+        sync_all_to_files_internal(&conn, &chats_dir, Some(&new_key_clone))?;
 
         Ok::<usize, String>(count)
     })
@@ -354,7 +356,7 @@ pub async fn setup_chat_encryption(
     .map_err(|e| e.to_string())??;
 
     // Update in-memory state (must hold the lock briefly on the async task)
-    *crypto.0.lock().map_err(|e| e.to_string())? = Some(passphrase);
+    *crypto.0.lock().map_err(|e| e.to_string())? = Some(new_key);
 
     Ok(count)
 }
@@ -369,11 +371,11 @@ pub async fn disable_chat_encryption(
 ) -> Result<usize, String> {
     require_auth_for_destructive_ops(&auth, &db_state)?;
     let chats_dir = chats_dir_state.0.clone();
-    let pass = crypto.0.lock().map_err(|e| e.to_string())?.clone();
+    let old_key = crypto.0.lock().map_err(|e| e.to_string())?.clone();
     let pool = db_state.0.clone();
 
     let count = tokio::task::spawn_blocking(move || {
-        let count = chat_file_store::reencrypt_all_files(&chats_dir, pass.as_deref(), None)?;
+        let count = chat_file_store::reencrypt_all_files(&chats_dir, old_key.as_ref(), None)?;
         keyring_delete();
 
         let conn = pool.get().map_err(|e| e.to_string())?;
@@ -447,7 +449,8 @@ pub async fn import_chat_from_json(
 ) -> Result<ChatSession, String> {
     require_auth_for_destructive_ops(&auth, &db_state)?;
     let chats_dir = chats_dir_state.0.clone();
-    let pass = crypto.0.lock().ok().and_then(|g| g.clone());
+    let app_crypto_key = crypto.0.lock().ok().and_then(|g| g.clone());
+    let import_crypto_key = passphrase.as_deref().map(chat_file_store::ChatCryptoKey::from_passphrase);
     let pool = db_state.0.clone();
     tokio::task::spawn_blocking(move || {
     let validated_path = validate_user_path(&path, true)?;
@@ -457,14 +460,14 @@ pub async fn import_chat_from_json(
         &validated_path,
         &workspace_id,
         folder_id.as_deref().unwrap_or(""),
-        passphrase.as_deref(),
+        import_crypto_key.as_ref(),
     )?;
 
     let _ = chat_file_store::write_session_file(
         &conn,
         &chats_dir,
         &session_id,
-        pass.as_deref(),
+        app_crypto_key.as_ref(),
     );
 
     conn.query_row(
@@ -631,7 +634,7 @@ pub async fn import_lmstudio_folder(
 ) -> Result<serde_json::Value, String> {
     require_auth_for_destructive_ops(&auth, &db_state)?;
     let chats_dir = chats_dir_state.0.clone();
-    let passphrase = crypto.0.lock().ok().and_then(|g| g.clone());
+    let crypto_key = crypto.0.lock().ok().and_then(|g| g.clone());
     let pool = db_state.0.clone();
     tokio::task::spawn_blocking(move || {
     let merge_existing = merge_existing.unwrap_or(false);
@@ -803,7 +806,7 @@ pub async fn import_lmstudio_folder(
 
     // Sync imported sessions to chat files (best-effort)
     for id in &session_ids {
-        let _ = chat_file_store::write_session_file(&conn, &chats_dir, id, passphrase.as_deref());
+        let _ = chat_file_store::write_session_file(&conn, &chats_dir, id, crypto_key.as_ref());
     }
 
     if session_ids.is_empty() && skipped == 0 {
@@ -867,7 +870,7 @@ pub async fn import_multiple_folders(
         return Err("No folders selected".to_string());
     }
     let chats_dir = chats_dir_state.0.clone();
-    let passphrase = crypto.0.lock().ok().and_then(|g| g.clone());
+    let crypto_key = crypto.0.lock().ok().and_then(|g| g.clone());
     let pool = db_state.0.clone();
     tokio::task::spawn_blocking(move || {
     let conn = pool.get().map_err(|e| e.to_string())?;
@@ -1034,7 +1037,7 @@ pub async fn import_multiple_folders(
                         &conn,
                         &chats_dir,
                         id,
-                        passphrase.as_deref(),
+                        crypto_key.as_ref(),
                     );
                 }
 
@@ -1158,7 +1161,7 @@ pub async fn import_gemini_takeout(
 ) -> Result<serde_json::Value, String> {
     require_auth_for_destructive_ops(&auth, &db_state)?;
     let chats_dir = chats_dir_state.0.clone();
-    let crypto_pass = crypto.0.lock().map_err(|e| e.to_string())?.clone();
+    let crypto_key = crypto.0.lock().map_err(|e| e.to_string())?.clone();
     let pool = db_state.0.clone();
     tokio::task::spawn_blocking(move || {
     let conn = pool.get().map_err(|e| e.to_string())?;
@@ -1270,7 +1273,7 @@ pub async fn import_gemini_takeout(
 
     // Write to disk for file-based consistency
     for id in &session_ids {
-        let _ = chat_file_store::write_session_file(&conn, &chats_dir, id, crypto_pass.as_deref());
+        let _ = chat_file_store::write_session_file(&conn, &chats_dir, id, crypto_key.as_ref());
     }
 
     Ok(serde_json::json!({
@@ -1378,7 +1381,7 @@ pub async fn import_chatgpt_folder(
 ) -> Result<serde_json::Value, String> {
     require_auth_for_destructive_ops(&auth, &db_state)?;
     let chats_dir = chats_dir_state.0.clone();
-    let passphrase = crypto.0.lock().ok().and_then(|g| g.clone());
+    let crypto_key = crypto.0.lock().ok().and_then(|g| g.clone());
     let pool = db_state.0.clone();
 
     tokio::task::spawn_blocking(move || {
@@ -1559,7 +1562,7 @@ pub async fn import_chatgpt_folder(
 
         // Write to disk for file-based consistency (best-effort)
         for id in &session_ids {
-            let _ = chat_file_store::write_session_file(&conn, &chats_dir, id, passphrase.as_deref());
+            let _ = chat_file_store::write_session_file(&conn, &chats_dir, id, crypto_key.as_ref());
         }
 
         Ok(serde_json::json!({
@@ -1648,7 +1651,7 @@ pub async fn import_deepseek_folder(
     use chat_file_store::deepseek;
     require_auth_for_destructive_ops(&auth, &db_state)?;
     let chats_dir = chats_dir_state.0.clone();
-    let passphrase = crypto.0.lock().ok().and_then(|g| g.clone());
+    let crypto_key = crypto.0.lock().ok().and_then(|g| g.clone());
     let pool = db_state.0.clone();
 
     tokio::task::spawn_blocking(move || {
@@ -1708,7 +1711,7 @@ pub async fn import_deepseek_folder(
 
         // Write to disk for file-based consistency (best-effort)
         for id in summary.session_ids.iter().chain(&summary.branch_session_ids) {
-            let _ = chat_file_store::write_session_file(&conn, &chats_dir, id, passphrase.as_deref());
+            let _ = chat_file_store::write_session_file(&conn, &chats_dir, id, crypto_key.as_ref());
         }
 
         Ok(serde_json::json!({
@@ -3037,7 +3040,7 @@ pub async fn import_claude_files(
 ) -> Result<serde_json::Value, String> {
     require_auth_for_destructive_ops(&auth, &db_state)?;
     let chats_dir = chats_dir_state.0.clone();
-    let passphrase = crypto.0.lock().ok().and_then(|g| g.clone());
+    let crypto_key = crypto.0.lock().ok().and_then(|g| g.clone());
     let pool = db_state.0.clone();
     tokio::task::spawn_blocking(move || {
     use chat_file_store::claude_v2;
@@ -3454,9 +3457,8 @@ pub async fn import_claude_files(
 
     tx.commit().map_err(|e| e.to_string())?;
 
-    let pass = passphrase;
     for id in &session_ids {
-        let _ = chat_file_store::write_session_file(&conn, &chats_dir, id, pass.as_deref());
+        let _ = chat_file_store::write_session_file(&conn, &chats_dir, id, crypto_key.as_ref());
     }
 
     Ok(serde_json::json!({
@@ -3490,11 +3492,11 @@ pub async fn sync_all_chats_to_files(
 ) -> Result<usize, String> {
     require_auth_for_destructive_ops(&auth, &db_state)?;
     let chats_dir = chats_dir_state.0.clone();
-    let pass = crypto.0.lock().map_err(|e| e.to_string())?.clone();
+    let crypto_key = crypto.0.lock().map_err(|e| e.to_string())?.clone();
     let pool = db_state.0.clone();
     tokio::task::spawn_blocking(move || {
         let conn = pool.get().map_err(|e| e.to_string())?;
-        sync_all_to_files_internal(&conn, &chats_dir, pass.as_deref())
+        sync_all_to_files_internal(&conn, &chats_dir, crypto_key.as_ref())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -3505,7 +3507,7 @@ pub async fn sync_all_chats_to_files(
 fn sync_all_to_files_internal(
     conn: &rusqlite::Connection,
     chats_dir: &std::path::Path,
-    passphrase: Option<&str>,
+    crypto_key: Option<&chat_file_store::ChatCryptoKey>,
 ) -> Result<usize, String> {
     let mut stmt = conn
         .prepare("SELECT id FROM chat_sessions")
@@ -3517,7 +3519,7 @@ fn sync_all_to_files_internal(
         .map_err(|e| e.to_string())?;
     let mut count = 0usize;
     for id in &ids {
-        if chat_file_store::write_session_file(conn, chats_dir, id, passphrase).is_ok() {
+        if chat_file_store::write_session_file(conn, chats_dir, id, crypto_key).is_ok() {
             count += 1;
         }
     }
@@ -3525,7 +3527,9 @@ fn sync_all_to_files_internal(
 }
 
 /// Called by lib.rs during app setup.
-pub fn load_crypto_state_from_keyring(conn: &rusqlite::Connection) -> Option<String> {
+pub fn load_crypto_state_from_keyring(
+    conn: &rusqlite::Connection,
+) -> Option<chat_file_store::ChatCryptoKey> {
     // Check if encryption is marked as enabled in settings
     let enabled: bool = conn
         .query_row(
@@ -3538,7 +3542,7 @@ pub fn load_crypto_state_from_keyring(conn: &rusqlite::Connection) -> Option<Str
         .unwrap_or(false);
 
     if enabled {
-        keyring_load()
+        keyring_load().map(|pass| chat_file_store::ChatCryptoKey::from_passphrase(&pass))
     } else {
         None
     }

@@ -153,8 +153,8 @@ pub fn update_workspace<R: Runtime>(
     crypto: State<ChatCryptoState>,
 ) -> Result<(), String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
-    let pass = crypto.0.lock().map_err(|e| e.to_string())?.clone();
-    workspace_service::update(&conn, req, &chats_dir_state.0, pass.as_deref())?;
+    let crypto_key = crypto.0.lock().map_err(|e| e.to_string())?.clone();
+    workspace_service::update(&conn, req, &chats_dir_state.0, crypto_key.as_ref())?;
     let _ = app.emit("workspaces-changed", ());
     Ok(())
 }

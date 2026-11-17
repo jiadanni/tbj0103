@@ -514,7 +514,7 @@ pub fn move_sessions(
     target_workspace_id: &str,
     target_folder_id: Option<&str>,
     chats_dir: &Path,
-    passphrase: Option<&str>,
+    crypto_key: Option<&chat_file_store::ChatCryptoKey>,
 ) -> Result<FileSyncStatus, String> {
     if session_ids.is_empty() {
         return Ok(FileSyncStatus::default());
@@ -549,10 +549,10 @@ pub fn move_sessions(
             params.iter().map(|param| param.as_ref()).collect();
         conn.execute(&sql, param_refs.as_slice())
             .map_err(|e| e.to_string())?;
-        chat_move_sync::enqueue(conn, &previous_paths, passphrase.is_some())?;
+        chat_move_sync::enqueue(conn, &previous_paths, crypto_key.is_some())?;
     }
     tx.commit().map_err(|e| e.to_string())?;
-    Ok(chat_move_sync::sync_pending(conn, chats_dir, passphrase))
+    Ok(chat_move_sync::sync_pending(conn, chats_dir, crypto_key))
 }
 
 pub fn batch_move_sessions(
@@ -561,7 +561,7 @@ pub fn batch_move_sessions(
     target_workspace_id: &str,
     preserve_folder_structure: bool,
     chats_dir: &Path,
-    passphrase: Option<&str>,
+    crypto_key: Option<&chat_file_store::ChatCryptoKey>,
 ) -> Result<BatchMoveSessionsOutcome, String> {
     if session_ids.is_empty() {
         return Ok(BatchMoveSessionsOutcome::default());
@@ -714,14 +714,14 @@ pub fn batch_move_sessions(
         }
 
         outcome.sessions_moved = session_project_pairs.len();
-        chat_move_sync::enqueue(conn, &previous_paths, passphrase.is_some())?;
+        chat_move_sync::enqueue(conn, &previous_paths, crypto_key.is_some())?;
 
         Ok(outcome)
     })()?;
 
     tx.commit().map_err(|e| e.to_string())?;
     Ok(BatchMoveSessionsOutcome {
-        file_sync: chat_move_sync::sync_pending(conn, chats_dir, passphrase),
+        file_sync: chat_move_sync::sync_pending(conn, chats_dir, crypto_key),
         ..result
     })
 }

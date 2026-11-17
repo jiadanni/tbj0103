@@ -178,7 +178,7 @@ pub fn update(
     conn: &Connection,
     req: UpdateWorkspaceRequest,
     chats_dir: &Path,
-    passphrase: Option<&str>,
+    crypto_key: Option<&chat_file_store::ChatCryptoKey>,
 ) -> Result<(), String> {
     let session_ids = if req.name.trim().is_empty() {
         Vec::new()
@@ -250,7 +250,7 @@ pub fn update(
             chats_dir,
             &session_ids,
             &previous_paths,
-            passphrase,
+            crypto_key,
         )?;
     }
 

@@ -89,7 +89,7 @@ pub fn update(
     conn: &Connection,
     req: UpdateFolderRequest,
     chats_dir: &Path,
-    passphrase: Option<&str>,
+    crypto_key: Option<&chat_file_store::ChatCryptoKey>,
 ) -> Result<(), String> {
     let session_ids = if req.name.is_some() {
         let mut stmt = conn
@@ -136,7 +136,7 @@ pub fn update(
             chats_dir,
             &session_ids,
             &previous_paths,
-            passphrase,
+            crypto_key,
         )?;
     }
 
@@ -154,7 +154,7 @@ pub fn move_to_workspace(
     folder_id: &str,
     target_workspace_id: &str,
     chats_dir: &Path,
-    passphrase: Option<&str>,
+    crypto_key: Option<&chat_file_store::ChatCryptoKey>,
 ) -> Result<Folder, String> {
     let mut session_id_stmt = conn
         .prepare("SELECT id FROM chat_sessions WHERE folder_id = ?1")
@@ -225,7 +225,7 @@ pub fn move_to_workspace(
             chats_dir,
             &session_ids,
             &previous_paths,
-            passphrase,
+            crypto_key,
         )?;
     }
 

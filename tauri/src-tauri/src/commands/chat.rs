@@ -265,7 +265,7 @@ pub async fn move_chat_sessions(
     require_auth_for_destructive_ops(&auth, &state)?;
     let pool = state.0.clone();
     let chats_dir = chats_dir_state.0.clone();
-    let pass = crypto.0.lock().map_err(|e| e.to_string())?.clone();
+    let crypto_key = crypto.0.lock().map_err(|e| e.to_string())?.clone();
     tokio::task::spawn_blocking(move || {
         let conn = pool.get().map_err(|e| e.to_string())?;
         chat_service::move_sessions(
@@ -274,7 +274,7 @@ pub async fn move_chat_sessions(
             &target_workspace_id,
             target_folder_id.as_deref(),
             &chats_dir,
-            pass.as_deref(),
+            crypto_key.as_ref(),
         )
     })
     .await
@@ -313,7 +313,7 @@ pub async fn batch_move_sessions(
     require_auth_for_destructive_ops(&auth, &state)?;
     let pool = state.0.clone();
     let chats_dir = chats_dir_state.0.clone();
-    let pass = crypto.0.lock().map_err(|e| e.to_string())?.clone();
+    let crypto_key = crypto.0.lock().map_err(|e| e.to_string())?.clone();
     let outcome = tokio::task::spawn_blocking(move || {
         let conn = pool.get().map_err(|e| e.to_string())?;
         chat_service::batch_move_sessions(
@@ -322,7 +322,7 @@ pub async fn batch_move_sessions(
             &req.target_workspace_id,
             req.preserve_folder_structure,
             &chats_dir,
-            pass.as_deref(),
+            crypto_key.as_ref(),
         )
     })
     .await
@@ -345,11 +345,11 @@ pub async fn retry_chat_file_sync(
     require_auth_for_destructive_ops(&auth, &state)?;
     let pool = state.0.clone();
     let chats_dir = chats_dir_state.0.clone();
-    let pass = crypto.0.lock().map_err(|e| e.to_string())?.clone();
+    let crypto_key = crypto.0.lock().map_err(|e| e.to_string())?.clone();
     tokio::task::spawn_blocking(move || {
         let conn = pool.get().map_err(|e| e.to_string())?;
         let _relocation = chat_move_sync::lock_relocations()?;
-        Ok(chat_move_sync::sync_pending(&conn, &chats_dir, pass.as_deref()))
+        Ok(chat_move_sync::sync_pending(&conn, &chats_dir, crypto_key.as_ref()))
     })
     .await
     .map_err(|e| e.to_string())?
