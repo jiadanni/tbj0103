@@ -21,7 +21,6 @@
     "fs:allow-write-file",
     "fs:allow-write-text-file",
     "shell:allow-open",
-    "http:default",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-is-maximized",
