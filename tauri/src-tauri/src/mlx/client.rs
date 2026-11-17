@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager};
 
-const DEFAULT_BASE_URL: &str = "http://localhost:8080";
+pub const DEFAULT_PORT: u16 = 8080;
+pub const DEFAULT_BASE_URL: &str = "http://localhost:8080";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MlxMessage {
