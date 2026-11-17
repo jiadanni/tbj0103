@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Lock } from "lucide-react";
+import { Lock, ShieldAlert } from "lucide-react";
 import { Toggle } from "../Toggle";
 import { api, type AppSettings, type SecurityStatus } from "../../lib/api";
 
@@ -38,6 +38,14 @@ export function SecurityPreferencesPanel({
   const biometricAvailable = securityStatus?.biometric_available ?? false;
   const biometricLabel = securityStatus?.biometric_label ?? "Biometric authentication";
 
+  const isWeakEncryptionSecret =
+    Boolean(dbEncryptionStatus?.configured || dbEncryptionStatus?.pending_restart) &&
+    (securityStatus?.pin_kind === "numeric" || (securityStatus?.pin_enabled && !securityStatus?.pin_kind));
+
+  function isSecretValid(val: string): boolean {
+    return val.length >= 4 && val.length <= 64;
+  }
+
   function resetPinForm() {
     setCurrentPin("");
     setNewPin("");
@@ -48,18 +56,18 @@ export function SecurityPreferencesPanel({
     const hadConfiguredPin = securityStatus?.pin_enabled ?? false;
     setPinMessage(null);
 
-    if (!/^\d{4,8}$/.test(newPin)) {
-      setPinMessage({ type: "error", text: "PIN must be 4 to 8 digits." });
+    if (!isSecretValid(newPin)) {
+      setPinMessage({ type: "error", text: "PIN or passphrase must be 4 to 64 characters." });
       return;
     }
 
     if (newPin !== confirmPin) {
-      setPinMessage({ type: "error", text: "New PIN and confirmation do not match." });
+      setPinMessage({ type: "error", text: "New secret and confirmation do not match." });
       return;
     }
 
-    if (hadConfiguredPin && !/^\d{4,8}$/.test(currentPin)) {
-      setPinMessage({ type: "error", text: "Enter your current PIN to change it." });
+    if (hadConfiguredPin && !isSecretValid(currentPin)) {
+      setPinMessage({ type: "error", text: "Enter your current PIN or passphrase to change it." });
       return;
     }
 
@@ -72,13 +80,13 @@ export function SecurityPreferencesPanel({
       setPinMessage({
         type: "success",
         text: hadConfiguredPin
-          ? "PIN updated."
+          ? "Secret updated."
           : dbSettings.pin_lock_enabled
-            ? "PIN saved."
-            : "PIN saved. Enable app lock to require it on launch.",
+            ? "Secret saved."
+            : "Secret saved. Enable app lock to require it on launch.",
       });
     } catch (err) {
-      setPinMessage({ type: "error", text: err instanceof Error ? err.message : "Unable to save PIN." });
+      setPinMessage({ type: "error", text: err instanceof Error ? err.message : "Unable to save secret." });
     } finally {
       setPinSaving(false);
     }
@@ -87,12 +95,12 @@ export function SecurityPreferencesPanel({
   async function handleSetPinFromModal() {
     setPinMessage(null);
 
-    if (!/^\d{4,8}$/.test(newPin)) {
-      setPinMessage({ type: "error", text: "PIN must be 4 to 8 digits." });
+    if (!isSecretValid(newPin)) {
+      setPinMessage({ type: "error", text: "PIN or passphrase must be 4 to 64 characters." });
       return;
     }
     if (newPin !== confirmPin) {
-      setPinMessage({ type: "error", text: "PINs do not match." });
+      setPinMessage({ type: "error", text: "Secrets do not match." });
       return;
     }
 
@@ -106,7 +114,7 @@ export function SecurityPreferencesPanel({
       setPinMessage(null);
       setShowPinSetupModal(false);
     } catch (err) {
-      setPinMessage({ type: "error", text: err instanceof Error ? err.message : "Unable to save PIN." });
+      setPinMessage({ type: "error", text: err instanceof Error ? err.message : "Unable to save secret." });
     } finally {
       setPinSaving(false);
     }
@@ -114,8 +122,8 @@ export function SecurityPreferencesPanel({
 
   async function handleRemovePin() {
     setPinMessage(null);
-    if (!/^\d{4,8}$/.test(currentPin)) {
-      setPinMessage({ type: "error", text: "Enter your current PIN to remove it." });
+    if (!isSecretValid(currentPin)) {
+      setPinMessage({ type: "error", text: "Enter your current PIN or passphrase to remove it." });
       return;
     }
 
@@ -267,9 +275,11 @@ export function SecurityPreferencesPanel({
                 <section className="space-y-3" data-pref-section>
                   <div className="pb-1.5 border-b border-[var(--border-color)] flex items-start justify-between gap-4">
                     <div>
-                      <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">PIN passcode</h3>
+                      <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">
+                        {securityStatus?.pin_kind === "passphrase" ? "Passphrase" : "PIN passcode"}
+                      </h3>
                       <p className="text-xs text-[var(--text-muted)]/80 mt-1 max-w-sm">
-                        4 to 8 digits. Stored as a hash, never plaintext.
+                        4 to 64 characters. Stored as a hash, never plaintext.
                       </p>
                     </div>
                     <span className="text-[11px] px-2 py-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
@@ -278,40 +288,37 @@ export function SecurityPreferencesPanel({
                   </div>
 
                   <div>
-                    <label className="text-xs text-[var(--text-secondary)] mb-1.5 block font-medium">Current PIN</label>
+                    <label className="text-xs text-[var(--text-secondary)] mb-1.5 block font-medium">Current secret</label>
                     <input
                       type="password"
-                      inputMode="numeric"
                       autoComplete="one-time-code"
                       value={currentPin}
-                      onChange={(e) => { setCurrentPin(e.target.value.replace(/\D/g, "").slice(0, 8)); setPinMessage(null); }}
-                      placeholder="Current PIN"
+                      onChange={(e) => { setCurrentPin(e.target.value.slice(0, 64)); setPinMessage(null); }}
+                      placeholder="Current PIN or passphrase"
                       className="w-full rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-color)]"
                     />
                   </div>
 
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div>
-                      <label className="text-xs text-[var(--text-secondary)] mb-1.5 block font-medium">New PIN</label>
+                      <label className="text-xs text-[var(--text-secondary)] mb-1.5 block font-medium">New secret</label>
                       <input
                         type="password"
-                        inputMode="numeric"
                         autoComplete="one-time-code"
                         value={newPin}
-                        onChange={(e) => { setNewPin(e.target.value.replace(/\D/g, "").slice(0, 8)); setPinMessage(null); }}
-                        placeholder="4 to 8 digits"
+                        onChange={(e) => { setNewPin(e.target.value.slice(0, 64)); setPinMessage(null); }}
+                        placeholder="4 to 64 characters"
                         className="w-full rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-color)]"
                       />
                     </div>
                     <div>
-                      <label className="text-xs text-[var(--text-secondary)] mb-1.5 block font-medium">Confirm PIN</label>
+                      <label className="text-xs text-[var(--text-secondary)] mb-1.5 block font-medium">Confirm secret</label>
                       <input
                         type="password"
-                        inputMode="numeric"
                         autoComplete="one-time-code"
                         value={confirmPin}
-                        onChange={(e) => { setConfirmPin(e.target.value.replace(/\D/g, "").slice(0, 8)); setPinMessage(null); }}
-                        placeholder="Repeat PIN"
+                        onChange={(e) => { setConfirmPin(e.target.value.slice(0, 64)); setPinMessage(null); }}
+                        placeholder="Repeat secret"
                         className="w-full rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-color)]"
                       />
                     </div>
@@ -329,14 +336,14 @@ export function SecurityPreferencesPanel({
                       disabled={pinSaving}
                       className="px-3.5 py-2 rounded-lg bg-[var(--accent-color)] text-white text-sm font-medium hover:opacity-90 disabled:opacity-60"
                     >
-                      {pinSaving ? "Saving..." : "Update PIN"}
+                      {pinSaving ? "Saving..." : "Update secret"}
                     </button>
                     <button
                       onClick={handleRemovePin}
                       disabled={pinSaving}
                       className="px-3.5 py-2 rounded-lg border border-[var(--border-color)] text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-60"
                     >
-                      Remove PIN
+                      Remove
                     </button>
                   </div>
                 </section>
@@ -368,8 +375,34 @@ export function SecurityPreferencesPanel({
 
                 {!securityStatus?.pin_enabled && (
                   <p className="text-xs text-amber-400">
-                    Set a PIN passcode first — database encryption is layered on top of it.
+                    Set a secret first — database encryption is layered on top of it.
                   </p>
+                )}
+
+                {isWeakEncryptionSecret && (
+                  <div
+                    data-testid="db-weak-pin-warning"
+                    className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 space-y-2 text-xs"
+                  >
+                    <div className="flex items-center gap-2 font-semibold text-amber-400">
+                      <ShieldAlert size={16} />
+                      <span>Weak database encryption secret</span>
+                    </div>
+                    <p className="text-[var(--text-secondary)]">
+                      Your database encryption key is protected by a numeric secret with fewer than 10 digits. A numeric secret is susceptible to offline brute-force attacks. Switch to a passphrase for stronger protection.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetPinForm();
+                        setPinMessage(null);
+                        setShowPinSetupModal(true);
+                      }}
+                      className="px-2.5 py-1.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-medium transition-colors"
+                    >
+                      Use a passphrase
+                    </button>
+                  </div>
                 )}
 
                 {dbEncryptionStatus?.pending_restart && (
@@ -381,14 +414,13 @@ export function SecurityPreferencesPanel({
                 {securityStatus?.pin_enabled && (
                   <>
                     <div>
-                      <label className="text-xs text-[var(--text-secondary)] mb-1.5 block font-medium">PIN</label>
+                      <label className="text-xs text-[var(--text-secondary)] mb-1.5 block font-medium">Secret</label>
                       <input
                         type="password"
-                        inputMode="numeric"
                         autoComplete="one-time-code"
                         value={encryptionPin}
-                        onChange={(e) => { setEncryptionPin(e.target.value.replace(/\D/g, "").slice(0, 8)); setEncryptionMessage(null); }}
-                        placeholder="Confirm with PIN"
+                        onChange={(e) => { setEncryptionPin(e.target.value.slice(0, 64)); setEncryptionMessage(null); }}
+                        placeholder="Confirm with PIN or passphrase"
                         className="w-full rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-color)]"
                       />
                     </div>
@@ -404,6 +436,13 @@ export function SecurityPreferencesPanel({
                         <button
                           disabled={encryptionBusy || encryptionPin.length < 4}
                           onClick={async () => {
+                            if (encryptionPin.length < 10 && /^\d+$/.test(encryptionPin)) {
+                              setEncryptionMessage({
+                                type: "error",
+                                text: "Numeric PIN is shorter than 10 digits. A passphrase is required for secure database encryption.",
+                              });
+                              return;
+                            }
                             setEncryptionBusy(true);
                             setEncryptionMessage(null);
                             try {
@@ -492,35 +531,33 @@ export function SecurityPreferencesPanel({
                     <div className="w-10 h-10 rounded-xl bg-[var(--accent-color)]/20 flex items-center justify-center mb-1">
                       <Lock size={18} className="text-[var(--accent-color)]" />
                     </div>
-                    <h2 className="text-base font-semibold text-[var(--text-primary)]">Set a PIN</h2>
+                    <h2 className="text-base font-semibold text-[var(--text-primary)]">Set a secret</h2>
                     <p className="text-xs text-[var(--text-muted)] text-center">
-                      Create a 4–8 digit PIN to lock the app on launch.
+                      Create a PIN or passphrase (4 to 64 characters) to lock the app on launch.
                     </p>
                   </div>
 
                   <div className="space-y-3">
                     <div>
-                      <label className="text-xs text-[var(--text-secondary)] mb-1 block">PIN</label>
+                      <label className="text-xs text-[var(--text-secondary)] mb-1 block">Secret</label>
                       <input
                         type="password"
-                        inputMode="numeric"
                         autoComplete="one-time-code"
                         value={newPin}
-                        onChange={(e) => { setNewPin(e.target.value.replace(/\D/g, "").slice(0, 8)); setPinMessage(null); }}
-                        placeholder="4 to 8 digits"
+                        onChange={(e) => { setNewPin(e.target.value.slice(0, 64)); setPinMessage(null); }}
+                        placeholder="4 to 64 characters"
                         autoFocus
                         className="w-full rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-color)]"
                       />
                     </div>
                     <div>
-                      <label className="text-xs text-[var(--text-secondary)] mb-1 block">Confirm PIN</label>
+                      <label className="text-xs text-[var(--text-secondary)] mb-1 block">Confirm secret</label>
                       <input
                         type="password"
-                        inputMode="numeric"
                         autoComplete="one-time-code"
                         value={confirmPin}
-                        onChange={(e) => { setConfirmPin(e.target.value.replace(/\D/g, "").slice(0, 8)); setPinMessage(null); }}
-                        placeholder="Repeat PIN"
+                        onChange={(e) => { setConfirmPin(e.target.value.slice(0, 64)); setPinMessage(null); }}
+                        placeholder="Repeat secret"
                         className="w-full rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-color)]"
                       />
                     </div>

@@ -56,4 +56,17 @@ describe("AuthenticationView", () => {
     await waitFor(() => expect(authenticated).toHaveBeenCalledOnce());
     expect(security.unlockApp).not.toHaveBeenCalled();
   });
+
+  it("switches to passphrase text input mode when pin_kind is passphrase", async () => {
+    security.getStatus.mockResolvedValue({
+      pin_lock_enabled: true,
+      touch_id_enabled: false,
+      pin_kind: "passphrase",
+    });
+    render(<AuthenticationView onAuthenticated={vi.fn()} />);
+    const input = await screen.findByPlaceholderText("Passphrase");
+    expect(input).toBeInTheDocument();
+    expect(input).toHaveAttribute("inputMode", "text");
+    expect(screen.getByText("Enter your passphrase to continue.")).toBeInTheDocument();
+  });
 });

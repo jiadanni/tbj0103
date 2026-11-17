@@ -982,6 +982,7 @@ export interface SecurityStatus {
   touch_id_enabled: boolean;
   biometric_available: boolean;
   biometric_label: string;
+  pin_kind?: "numeric" | "passphrase";
 }
 
 export interface BootStatus {

@@ -15,6 +15,7 @@ export default function AuthenticationView({ onAuthenticated }: Props) {
   const [touchIdLoading, setTouchIdLoading] = useState(false);
   const [touchIdEnabled, setTouchIdEnabled] = useState(false);
   const [pinLockEnabled, setPinLockEnabled] = useState(false);
+  const [pinKind, setPinKind] = useState<"numeric" | "passphrase">("numeric");
   // When Touch ID is the primary method, PIN input is hidden until the user requests it
   const [showPinFallback, setShowPinFallback] = useState(false);
 
@@ -22,6 +23,7 @@ export default function AuthenticationView({ onAuthenticated }: Props) {
     api.security.getStatus().then((status) => {
       setTouchIdEnabled(status.touch_id_enabled);
       setPinLockEnabled(status.pin_lock_enabled);
+      if (status.pin_kind) { setPinKind(status.pin_kind); }
       // If Touch ID is not the primary method, go straight to PIN
       if (!status.touch_id_enabled) { setShowPinFallback(true); }
     }).catch((err: unknown) => {
@@ -51,7 +53,7 @@ export default function AuthenticationView({ onAuthenticated }: Props) {
     setError("");
 
     if (!secret.trim()) {
-      setError("Enter your PIN to continue.");
+      setError(pinKind === "passphrase" ? "Enter your passphrase to continue." : "Enter your PIN to continue.");
       return;
     }
 
@@ -60,7 +62,7 @@ export default function AuthenticationView({ onAuthenticated }: Props) {
       await api.security.unlockApp({ pin: secret });
       onAuthenticated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Incorrect PIN.");
+      setError(err instanceof Error ? err.message : pinKind === "passphrase" ? "Incorrect passphrase." : "Incorrect PIN.");
     } finally {
       setLoading(false);
     }
@@ -105,7 +107,7 @@ export default function AuthenticationView({ onAuthenticated }: Props) {
               onClick={() => setShowPinFallback(true)}
               className="text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-colors"
             >
-              Use PIN instead
+              {pinKind === "passphrase" ? "Use passphrase instead" : "Use PIN instead"}
             </button>
           )}
 
@@ -117,7 +119,7 @@ export default function AuthenticationView({ onAuthenticated }: Props) {
     );
   }
 
-  // PIN screen — primary or fallback
+  // PIN/Passphrase screen — primary or fallback
   return (
     <div className="flex h-screen items-center justify-center bg-[var(--bg-primary)]">
       {dragRegion}
@@ -131,17 +133,17 @@ export default function AuthenticationView({ onAuthenticated }: Props) {
           </div>
           <h1 className="text-lg font-semibold text-[var(--text-primary)]">Aetherium Locked</h1>
           <p className="text-xs text-[var(--text-muted)]">
-            {showPinFallback && touchIdEnabled ? "Enter your PIN passcode to continue." : "Enter your PIN passcode to continue."}
+            {pinKind === "passphrase" ? "Enter your passphrase to continue." : "Enter your PIN passcode to continue."}
           </p>
         </div>
 
         <input
           type="password"
-          inputMode="numeric"
+          inputMode={pinKind === "passphrase" ? "text" : "numeric"}
           autoComplete="one-time-code"
           value={secret}
           onChange={(e) => { setSecret(e.target.value); setError(""); }}
-          placeholder="PIN passcode"
+          placeholder={pinKind === "passphrase" ? "Passphrase" : "PIN passcode"}
           autoFocus
           className="w-full px-3 py-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-color)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent-color)]"
         />

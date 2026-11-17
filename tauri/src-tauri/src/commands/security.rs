@@ -178,14 +178,15 @@ pub struct SecurityStatus {
     pub touch_id_enabled: bool,
     pub biometric_available: bool,
     pub biometric_label: String,
+    pub pin_kind: Option<String>,
 }
 
 fn validate_pin(pin: &str) -> Result<(), String> {
-    if pin.len() < 4 || pin.len() > 8 {
-        return Err("PIN must be 4 to 8 digits.".to_string());
+    if pin.len() < 4 || pin.len() > 64 {
+        return Err("Passcode must be between 4 and 64 characters.".to_string());
     }
-    if !pin.chars().all(|c| c.is_ascii_digit()) {
-        return Err("PIN must contain digits only.".to_string());
+    if !pin.chars().all(|c| c.is_ascii_graphic() || c == ' ') {
+        return Err("Passcode contains invalid characters. Use printable ASCII characters.".to_string());
     }
     Ok(())
 }
@@ -274,12 +275,19 @@ pub async fn get_security_status(state: State<'_, DbState>) -> Result<SecuritySt
             && biometric_available
             && pin_lock_enabled;
 
+        let pin_kind = if pin_enabled {
+            Some(get_setting(&conn, "pin_kind").unwrap_or_else(|| "numeric".to_string()))
+        } else {
+            None
+        };
+
         Ok(SecurityStatus {
             pin_enabled,
             pin_lock_enabled,
             touch_id_enabled,
             biometric_available,
             biometric_label: biometric_label(),
+            pin_kind,
         })
     })
     .await
@@ -309,6 +317,13 @@ pub fn set_pin_passcode(
 
     let hash = generate_pin_hash(&new_pin);
     set_setting(&conn, PIN_HASH_KEY, &hash)?;
+
+    let pin_kind = if new_pin.chars().all(|c| c.is_ascii_digit()) {
+        "numeric"
+    } else {
+        "passphrase"
+    };
+    set_setting(&conn, "pin_kind", pin_kind)?;
 
     // If DB encryption is configured, re-wrap the DEK with a KEK derived from
     // the new PIN. Without this, changing the PIN would break unlock.
@@ -413,6 +428,7 @@ pub fn remove_pin_passcode(
     set_setting(&conn, PIN_HASH_KEY, "")?;
     set_setting(&conn, "pin_lock_enabled", "false")?;
     set_setting(&conn, "touch_id_enabled", "false")?;
+    set_setting(&conn, "pin_kind", "")?;
     let _ = app.emit("settings-changed", ());
     Ok(())
 }
@@ -766,6 +782,20 @@ mod authorization_tests {
         assert!(require_auth_connection(&auth, &conn).is_err());
         conn.execute("DROP TABLE settings", []).unwrap();
         assert!(require_auth_connection(&auth, &conn).is_err());
+    }
+
+    #[test]
+    fn validate_pin_accepts_digits_and_passphrases_rejects_extremes_and_controls() {
+        assert!(validate_pin("1234").is_ok());
+        assert!(validate_pin("12345678").is_ok());
+        assert!(validate_pin("correct horse battery staple!").is_ok());
+        assert!(validate_pin(&"a".repeat(64)).is_ok());
+
+        assert!(validate_pin("123").is_err());
+        assert!(validate_pin("").is_err());
+        assert!(validate_pin(&"a".repeat(65)).is_err());
+        assert!(validate_pin("pass\nword").is_err());
+        assert!(validate_pin("pass\0word").is_err());
     }
 }
 
