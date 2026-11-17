@@ -113,12 +113,30 @@ else
   skip "Clippy" "cargo not found – install rustup from https://rustup.rs"
 fi
 
-# ── 6 & 7. Test suites ───────────────────────────────────────────────────────
+# ── 6. Cargo Audit ───────────────────────────────────────────────────────────
+info "Running Cargo Audit..."
+if [ -n "$CARGO" ] && "$CARGO" audit --version &>/dev/null; then
+  if (cd "$TAURI" && "$CARGO" audit --file "src-tauri/Cargo.lock" 2>&1); then
+    pass "Cargo audit"
+  else
+    fail "Cargo audit"
+  fi
+elif command -v cargo-audit &>/dev/null; then
+  if (cd "$TAURI" && cargo-audit audit --file "src-tauri/Cargo.lock" 2>&1); then
+    pass "Cargo audit"
+  else
+    fail "Cargo audit"
+  fi
+else
+  skip "Cargo audit" "cargo-audit not found – install: cargo install cargo-audit"
+fi
+
+# ── 7 & 8. Test suites ───────────────────────────────────────────────────────
 # Both are skipped with SKIP_TESTS=1 for a fast lint-only pass.
 if [ "${SKIP_TESTS:-0}" = "1" ]; then
   info "Skipping tests (SKIP_TESTS=1)"
 else
-  # ── 6. Frontend tests (vitest) ─────────────────────────────────────────────
+  # ── 7. Frontend tests (vitest) ─────────────────────────────────────────────
   #
   info "Running frontend tests (vitest)..."
   if [ -n "$NODE_BIN" ] && [ -x "$TAURI/node_modules/.bin/vitest" ]; then
@@ -131,7 +149,7 @@ else
     skip "Vitest" "vitest not found – run: cd tauri && npm install"
   fi
 
-  # ── 7. Rust tests (cargo test) ─────────────────────────────────────────────
+  # ── 8. Rust tests (cargo test) ─────────────────────────────────────────────
   info "Running Rust tests (cargo test)..."
   if [ -n "$CARGO" ] && [ -x "$CARGO" ]; then
     if "$CARGO" test \

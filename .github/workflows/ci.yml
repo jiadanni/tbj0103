@@ -42,6 +42,11 @@ jobs:
         with:
           components: clippy
 
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
         with:
