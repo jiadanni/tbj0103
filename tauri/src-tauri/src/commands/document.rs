@@ -77,7 +77,7 @@ pub async fn upload_document(
     Ok(doc)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_documents(
     state: State<DbState>,
     workspace_id: String,
@@ -112,7 +112,7 @@ pub fn list_documents(
     Ok(items)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_document(state: State<DbState>, id: String) -> Result<Option<UploadedDocument>, String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     let result = conn.query_row(
@@ -143,7 +143,7 @@ pub fn get_document(state: State<DbState>, id: String) -> Result<Option<Uploaded
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_document(auth: State<AuthState>, state: State<DbState>, id: String) -> Result<(), String> {
     require_auth_for_destructive_ops(&auth, &state)?;
     let conn = state.0.get().map_err(|e| e.to_string())?;
@@ -154,7 +154,7 @@ pub fn delete_document(auth: State<AuthState>, state: State<DbState>, id: String
 
 /// Chunk the document content and mark it as processed.
 /// Full embedding generation happens asynchronously via the AI service.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn process_document(state: State<DbState>, req: ProcessDocumentRequest) -> Result<i64, String> {
     let mut conn = state.0.get().map_err(|e| e.to_string())?;
     let content: String = conn

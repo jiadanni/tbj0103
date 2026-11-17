@@ -60,7 +60,7 @@ pub async fn list_ai_models(state: State<'_, DbState>) -> Result<Vec<AiModel>, S
     .map_err(|e| format!("spawn_blocking join error: {e}"))?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn add_ai_model(state: State<DbState>, req: AddAiModelRequest) -> Result<AiModel, String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     let id = uuid::Uuid::new_v4().to_string();
@@ -118,7 +118,7 @@ pub fn add_ai_model(state: State<DbState>, req: AddAiModelRequest) -> Result<AiM
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_ai_model(
     state: State<DbState>,
     req: UpdateAiModelRequest,
@@ -175,7 +175,7 @@ pub fn update_ai_model(
     Ok(model)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_ai_model(
     auth: State<AuthState>,
     state: State<DbState>,
@@ -188,7 +188,7 @@ pub fn delete_ai_model(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_default_model(state: State<DbState>) -> Result<AiModel, String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     let default_sql = format!(
@@ -227,7 +227,7 @@ pub fn get_default_model(state: State<DbState>) -> Result<AiModel, String> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn record_model_token_usage(
     state: State<DbState>,
     model_id: String,

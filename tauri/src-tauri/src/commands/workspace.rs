@@ -35,7 +35,7 @@ fn emit_icon_task<R: Runtime>(
     );
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_workspace<R: Runtime>(
     app: AppHandle<R>,
     state: State<DbState>,
@@ -47,7 +47,7 @@ pub fn create_workspace<R: Runtime>(
     Ok(ws)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_child_workspace<R: Runtime>(
     app: AppHandle<R>,
     state: State<DbState>,
@@ -120,7 +120,7 @@ pub async fn get_workspace(
     .map_err(|e| format!("spawn_blocking join error: {e}"))?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn hide_workspace<R: Runtime>(
     app: AppHandle<R>,
     state: State<DbState>,
@@ -132,7 +132,7 @@ pub fn hide_workspace<R: Runtime>(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn unhide_workspace<R: Runtime>(
     app: AppHandle<R>,
     state: State<DbState>,
@@ -144,7 +144,7 @@ pub fn unhide_workspace<R: Runtime>(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_workspace<R: Runtime>(
     app: AppHandle<R>,
     state: State<DbState>,
@@ -159,7 +159,7 @@ pub fn update_workspace<R: Runtime>(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_workspace<R: Runtime>(
     auth: State<AuthState>,
     app: AppHandle<R>,
@@ -173,7 +173,7 @@ pub fn delete_workspace<R: Runtime>(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_workspace_parent<R: Runtime>(
     app: AppHandle<R>,
     state: State<DbState>,
@@ -186,7 +186,7 @@ pub fn set_workspace_parent<R: Runtime>(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_workspace_icon<R: Runtime>(
     app: AppHandle<R>,
     state: State<DbState>,
@@ -199,7 +199,7 @@ pub fn update_workspace_icon<R: Runtime>(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reorder_workspaces<R: Runtime>(
     app: AppHandle<R>,
     state: State<DbState>,

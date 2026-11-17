@@ -4,7 +4,7 @@ use crate::models::alarm::{CalendarAlarm, CreateAlarmRequest};
 use crate::services::workspace_hierarchy::workspace_filter_sql;
 use tauri::State;
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_alarm(
     state: State<DbState>,
     req: CreateAlarmRequest,
@@ -28,7 +28,7 @@ pub fn create_alarm(
     Ok(alarm)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_alarms(
     state: State<DbState>,
     workspace_id: Option<String>,
@@ -72,7 +72,7 @@ pub fn list_alarms(
     Ok(items)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_alarm(auth: State<AuthState>, state: State<DbState>, id: String) -> Result<(), String> {
     require_auth_for_destructive_ops(&auth, &state)?;
     let conn = state.0.get().map_err(|e| e.to_string())?;

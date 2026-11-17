@@ -15,7 +15,7 @@ pub struct TopicListItem {
     pub created_at: Option<String>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn block_topic(
     state: State<DbState>,
     workspace_id: String,
@@ -25,7 +25,7 @@ pub fn block_topic(
     topic_block_service::block_topic(&conn, &workspace_id, &name)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn unblock_topic(
     state: State<DbState>,
     workspace_id: String,
@@ -35,7 +35,7 @@ pub fn unblock_topic(
     topic_block_service::unblock_topic(&conn, &workspace_id, &normalized_name)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_blocked_topics(
     state: State<DbState>,
     workspace_id: String,
@@ -44,7 +44,7 @@ pub fn list_blocked_topics(
     topic_block_service::list_blocked_topics(&conn, &workspace_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_all_topics(
     state: State<DbState>,
     workspace_id: String,

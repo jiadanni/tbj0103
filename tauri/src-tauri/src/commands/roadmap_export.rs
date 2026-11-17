@@ -117,7 +117,7 @@ fn load_meta(conn: &rusqlite::Connection, workspace_id: &str) -> roadmap_export:
 // Text-format commands
 // ---------------------------------------------------------------------------
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn export_roadmap_markdown(
     auth: State<AuthState>,
     state: State<DbState>,
@@ -130,7 +130,7 @@ pub fn export_roadmap_markdown(
     Ok(roadmap_export::render_markdown_outline(&tree, &meta))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn export_roadmap_json(
     auth: State<AuthState>,
     state: State<DbState>,
@@ -143,7 +143,7 @@ pub fn export_roadmap_json(
     roadmap_export::render_json(&tree, &meta)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn export_roadmap_mermaid(
     auth: State<AuthState>,
     state: State<DbState>,
@@ -156,7 +156,7 @@ pub fn export_roadmap_mermaid(
     Ok(roadmap_export::render_mermaid(&tree, &meta))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn export_roadmap_csv(
     auth: State<AuthState>,
     state: State<DbState>,

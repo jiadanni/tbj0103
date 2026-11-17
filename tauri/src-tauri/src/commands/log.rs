@@ -32,7 +32,7 @@ pub struct LogFrontendEventRequest {
     pub metadata: Option<String>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_logs(state: State<DbState>, req: GetLogsRequest) -> Result<Vec<LogEntry>, String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
 
@@ -106,7 +106,7 @@ pub fn get_logs(state: State<DbState>, req: GetLogsRequest) -> Result<Vec<LogEnt
     Ok(rows)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_log_sources(state: State<DbState>) -> Result<Vec<String>, String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     let mut stmt = conn
@@ -120,7 +120,7 @@ pub fn get_log_sources(state: State<DbState>) -> Result<Vec<String>, String> {
     Ok(sources)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn clear_logs(
     auth: State<AuthState>,
     state: State<DbState>,
@@ -140,7 +140,7 @@ pub fn clear_logs(
     Ok(deleted as u64)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_log_level(level: String) -> Result<(), String> {
     match level.as_str() {
         "debug" | "info" | "warn" | "error" => {

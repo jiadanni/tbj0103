@@ -23,7 +23,7 @@ pub struct SearchRequest {
 
 /// Keyword search across notes, chat messages, concepts, and documents.
 /// Full semantic search requires embeddings from the Ollama service — handled async from the frontend.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn keyword_search(
     state: State<DbState>,
     req: SearchRequest,
@@ -134,7 +134,7 @@ pub fn keyword_search(
 
 /// Semantic search — receives pre-computed embedding from frontend (via Ollama),
 /// computes cosine similarity against stored chunk embeddings.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn semantic_search(
     state: State<DbState>,
     req: SearchRequest,

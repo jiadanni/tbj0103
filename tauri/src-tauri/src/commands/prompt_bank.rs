@@ -45,7 +45,7 @@ pub async fn dismiss_workspace_prompt_suggestion(
     prompt_bank::dismiss_prompt(&state, &workspace_id, &prompt)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_workspace_prompt_bank_status(
     state: State<'_, DbState>,
     workspace_id: String,
@@ -53,7 +53,7 @@ pub fn get_workspace_prompt_bank_status(
     prompt_bank::get_status(&state, &workspace_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn start_workspace_prompt_bank_job(
     app: AppHandle,
     state: State<'_, DbState>,

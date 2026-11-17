@@ -22,7 +22,7 @@ fn row_to_thought(row: &rusqlite::Row) -> rusqlite::Result<ThoughtItem> {
 
 const SELECT_COLS: &str = "id, workspace_id, content, status, process_at, model_name, prompt_prefix, result, result_at, session_id, created_at, updated_at";
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_thought(
     state: State<DbState>,
     req: CreateThoughtRequest,
@@ -75,7 +75,7 @@ pub fn create_thought(
     Ok(item)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_thoughts(
     state: State<DbState>,
     workspace_id: String,
@@ -93,7 +93,7 @@ pub fn list_thoughts(
     Ok(items)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_thoughts_by_session(
     state: State<DbState>,
     session_id: String,
@@ -111,7 +111,7 @@ pub fn list_thoughts_by_session(
     Ok(items)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_due_thoughts(
     state: State<DbState>,
     workspace_id: String,
@@ -135,7 +135,7 @@ pub fn get_due_thoughts(
     Ok(items)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_thought_status(
     state: State<DbState>,
     id: String,
@@ -152,7 +152,7 @@ pub fn update_thought_status(
 }
 
 /// Update thought result. If linked to a chat session, auto-insert the AI result as an assistant message.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_thought_result(
     state: State<DbState>,
     id: String,
@@ -196,7 +196,7 @@ pub fn update_thought_result(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_thought(auth: State<AuthState>, state: State<DbState>, id: String) -> Result<(), String> {
     require_auth_for_destructive_ops(&auth, &state)?;
     let conn = state.0.get().map_err(|e| e.to_string())?;

@@ -6,13 +6,13 @@ use crate::services::folder_service;
 use serde::Serialize;
 use tauri::State;
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_folder(state: State<DbState>, req: CreateFolderRequest) -> Result<Folder, String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     folder_service::create(&conn, req)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_folders(
     state: State<DbState>,
     workspace_id: String,
@@ -22,13 +22,13 @@ pub fn list_folders(
     folder_service::list(&conn, &workspace_id, include_descendants.unwrap_or(false))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_folder(state: State<DbState>, id: String) -> Result<Option<Folder>, String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     folder_service::get(&conn, &id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_folder(
     state: State<DbState>,
     req: UpdateFolderRequest,
@@ -40,14 +40,14 @@ pub fn update_folder(
     folder_service::update(&conn, req, &chats_dir_state.0, pass.as_deref())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_folder(auth: State<AuthState>, state: State<DbState>, id: String) -> Result<(), String> {
     require_auth_for_destructive_ops(&auth, &state)?;
     let conn = state.0.get().map_err(|e| e.to_string())?;
     folder_service::delete(&conn, &id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn move_folder_to_workspace(
     auth: State<AuthState>,
     state: State<DbState>,
@@ -191,7 +191,7 @@ pub struct FolderStats {
     pub web_capture_count: i64,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_folder_stats(state: State<DbState>, id: String) -> Result<FolderStats, String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     let chat_session_count: i64 = conn

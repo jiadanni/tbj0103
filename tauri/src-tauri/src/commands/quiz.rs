@@ -234,7 +234,7 @@ pub async fn create_quiz(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_quiz(state: State<DbState>, quiz_id: String) -> Result<QuizDetail, String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     Ok(QuizDetail {
@@ -244,7 +244,7 @@ pub fn get_quiz(state: State<DbState>, quiz_id: String) -> Result<QuizDetail, St
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_quizzes(
     state: State<DbState>,
     workspace_id: String,
@@ -356,7 +356,7 @@ pub async fn submit_quiz_answer(
     .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn finalize_quiz(state: State<DbState>, quiz_id: String) -> Result<Quiz, String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     let avg: Option<f64> = conn
@@ -375,7 +375,7 @@ pub fn finalize_quiz(state: State<DbState>, quiz_id: String) -> Result<Quiz, Str
     fetch_quiz(&conn, &quiz_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_quiz(auth: State<AuthState>, state: State<DbState>, quiz_id: String) -> Result<(), String> {
     require_auth_for_destructive_ops(&auth, &state)?;
     let conn = state.0.get().map_err(|e| e.to_string())?;

@@ -6,7 +6,7 @@ use crate::models::glossary::{
 use crate::services::workspace_glossary;
 use tauri::{AppHandle, Emitter, Runtime, State};
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn resolve_workspace_glossary_term<R: Runtime>(
     app: AppHandle<R>,
     state: State<DbState>,
@@ -17,7 +17,7 @@ pub fn resolve_workspace_glossary_term<R: Runtime>(
     workspace_glossary::resolve_term(&app, &conn, &workspace_id, &candidates)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_workspace_glossary_terms(
     state: State<DbState>,
     workspace_id: String,
@@ -27,7 +27,7 @@ pub fn list_workspace_glossary_terms(
     workspace_glossary::list_terms(&conn, &workspace_id, include_inherited.unwrap_or(false))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn upsert_workspace_glossary_term<R: Runtime>(
     app: AppHandle<R>,
     state: State<DbState>,
@@ -39,7 +39,7 @@ pub fn upsert_workspace_glossary_term<R: Runtime>(
     Ok(term)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_workspace_glossary_term<R: Runtime>(
     app: AppHandle<R>,
     auth: State<AuthState>,

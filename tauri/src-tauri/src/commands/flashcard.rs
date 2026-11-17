@@ -161,7 +161,7 @@ pub(crate) fn insert_card(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_flashcard(
     state: State<DbState>,
     req: CreateCardRequest,
@@ -178,7 +178,7 @@ pub fn create_flashcard(
 
 /// Returns cards due today or overdue, for a given folder.
 /// Optionally filter to a single concept (`source_type = 'concept' AND source_id = ?`).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_flashcards_due(
     state: State<DbState>,
     workspace_id: String,
@@ -212,7 +212,7 @@ pub fn list_flashcards_due(
 }
 
 /// Apply SM-2 review and update the card.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn review_flashcard(state: State<DbState>, req: ReviewRequest) -> Result<LearningCard, String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     // Fetch current card
@@ -254,7 +254,7 @@ pub fn review_flashcard(state: State<DbState>, req: ReviewRequest) -> Result<Lea
     Ok(updated_card)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_review_stats(
     state: State<DbState>,
     workspace_id: String,
@@ -469,7 +469,7 @@ pub async fn generate_flashcards_from_concept(
 }
 
 /// List all flashcards linked to a specific concept node.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_flashcards_by_concept(
     state: State<DbState>,
     concept_id: String,
@@ -490,7 +490,7 @@ pub fn list_flashcards_by_concept(
 }
 
 /// List all concept-linked flashcards for a workspace so they can be shown in the graph.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_graph_flashcards(
     state: State<DbState>,
     workspace_id: String,
@@ -618,7 +618,7 @@ pub async fn extract_flashcards_from_content(
 
 /// List flashcard topics for a workspace that currently have at least one card
 /// (derived from chat topic signatures; empty/stale topics are excluded).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_flashcard_topics(
     state: State<DbState>,
     workspace_id: String,
@@ -700,7 +700,7 @@ pub struct SuggestedTopic {
 /// 1. Topic with the most due cards (overdue/today).
 /// 2. Topic with cards and the lowest mastery_score.
 /// 3. Most recently generated topic.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn suggest_next_topic(
     state: State<DbState>,
     workspace_id: String,
@@ -828,7 +828,7 @@ pub struct SuggestedConcept {
 /// 1. Concept with the most due cards (today or overdue).
 /// 2. Concept with cards and the lowest average ease_factor.
 /// 3. Most recently created concept that has cards.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn suggest_next_concept(
     state: State<DbState>,
     workspace_id: String,

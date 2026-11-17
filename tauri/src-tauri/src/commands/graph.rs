@@ -46,7 +46,7 @@ fn load_graph(
     Ok((nodes, edges))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn compute_pagerank(
     state: State<DbState>,
     workspace_id: String,
@@ -63,7 +63,7 @@ pub fn compute_pagerank(
     ))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn detect_communities(
     state: State<DbState>,
     workspace_id: String,
@@ -75,7 +75,7 @@ pub fn detect_communities(
     ))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn find_shortest_path(
     state: State<DbState>,
     workspace_id: String,

@@ -40,7 +40,7 @@ const DEMO_SOURCE_MUSIC_WEB: &str = "demo-source-music-web-theory-0000001";
 const DEMO_GOAL_ROME_PUNIC: &str = "demo-goal-rome-punic-wars-00000000001";
 const DEMO_NOTE_ROME_LEGATE: &str = "demo-note-rome-legate-duties-000000001";
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn activate_demo_mode(auth: State<AuthState>, state: State<DbState>) -> Result<String, String> {
     require_auth_for_destructive_ops(&auth, &state)?;
     let conn = state.0.get().map_err(|e| e.to_string())?;
@@ -1067,7 +1067,7 @@ Notable achievements:
     Ok(DEMO_WS_AI.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn deactivate_demo_mode(auth: State<AuthState>, state: State<DbState>) -> Result<(), String> {
     require_auth_for_destructive_ops(&auth, &state)?;
     let conn = state.0.get().map_err(|e| e.to_string())?;

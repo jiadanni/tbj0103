@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { useWorkspaceStore } from "@/stores/workspaceStore";
 import PracticeView from "@/views/PracticeView";
+import "@/views/FlashcardReviewView";
 
 const mocks = vi.hoisted(() => ({
   listDue: vi.fn(() => Promise.resolve([])),

@@ -6,7 +6,7 @@ use crate::services::topic_signature::{
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_topic_signature(
     state: State<DbState>,
     workspace_id: String,
@@ -54,7 +54,7 @@ pub async fn regenerate_topic_signature(
     Ok(sig)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_topic_signature(
     app: AppHandle,
     state: State<DbState>,
@@ -89,7 +89,7 @@ pub fn update_topic_signature(
     Ok(sig)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn check_workspace_match(
     state: State<DbState>,
     workspace_id: String,

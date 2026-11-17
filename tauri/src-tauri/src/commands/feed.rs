@@ -51,7 +51,7 @@ pub struct FeedCard {
 /// Suspended cards are returned too (flagged by `suspended_at`) so the
 /// "Banished" review screen can list and restore them without a second query;
 /// the feed itself filters them out client-side.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn load_feed_deck(
     state: State<DbState>,
     workspace_ids: Vec<String>,
@@ -140,7 +140,7 @@ pub fn load_feed_deck(
 /// This is deliberately reversible — the card keeps its SM-2 schedule and its
 /// content, and stays listed on the Banished screen — so it is not gated as a
 /// destructive operation.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_card_suspended(
     state: State<DbState>,
     card_id: String,
@@ -161,7 +161,7 @@ pub fn set_card_suspended(
 }
 
 /// Restore every suspended card in the given workspaces ("Restore all").
-#[tauri::command]
+#[tauri::command(async)]
 pub fn restore_all_suspended(
     state: State<DbState>,
     workspace_ids: Vec<String>,
@@ -186,7 +186,7 @@ pub fn restore_all_suspended(
 }
 
 /// Set (or clear, with `None`) a card's 1-5 difficulty level.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_card_difficulty(
     state: State<DbState>,
     card_id: String,
@@ -211,7 +211,7 @@ pub fn set_card_difficulty(
 }
 
 /// Set the domain preset that names a workspace's difficulty levels.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_workspace_difficulty_preset(
     state: State<DbState>,
     workspace_id: String,

@@ -13,7 +13,7 @@ pub struct ExportRequest {
     pub include_concepts: Option<bool>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn export_markdown(
     auth: State<AuthState>,
     state: State<DbState>,
@@ -113,7 +113,7 @@ pub fn export_markdown(
     Ok(output)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn export_json(
     auth: State<AuthState>,
     state: State<DbState>,
@@ -142,7 +142,7 @@ pub fn export_json(
     serde_json::to_string_pretty(&json).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn export_obsidian_vault(
     auth: State<AuthState>,
     state: State<DbState>,
@@ -323,7 +323,7 @@ pub(crate) fn build_feed_deck(
     serde_json::to_string_pretty(&deck).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn export_feed_deck(
     auth: State<AuthState>,
     state: State<DbState>,

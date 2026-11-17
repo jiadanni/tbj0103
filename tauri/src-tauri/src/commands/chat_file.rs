@@ -217,7 +217,7 @@ fn lmstudio_selection_matches(
 // ── Commands ─────────────────────────────────────────────────────────────────
 
 /// Return information about the chat file store.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_chat_file_info(
     chats_dir_state: State<ChatsDirState>,
     crypto: State<ChatCryptoState>,

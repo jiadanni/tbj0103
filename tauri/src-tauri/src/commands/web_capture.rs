@@ -60,7 +60,7 @@ pub async fn create_web_capture(
     Ok(capture)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_web_captures(
     state: State<DbState>,
     workspace_id: String,
@@ -97,7 +97,7 @@ pub fn list_web_captures(
     Ok(items)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_web_capture(state: State<DbState>, id: String) -> Result<Option<WebCapture>, String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     let result = conn.query_row(
@@ -123,7 +123,7 @@ pub fn get_web_capture(state: State<DbState>, id: String) -> Result<Option<WebCa
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_web_capture(auth: State<AuthState>, state: State<DbState>, id: String) -> Result<(), String> {
     require_auth_for_destructive_ops(&auth, &state)?;
     let conn = state.0.get().map_err(|e| e.to_string())?;
@@ -132,7 +132,7 @@ pub fn delete_web_capture(auth: State<AuthState>, state: State<DbState>, id: Str
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_web_capture(
     state: State<DbState>,
     id: String,

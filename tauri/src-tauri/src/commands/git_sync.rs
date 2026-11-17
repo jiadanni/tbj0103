@@ -30,7 +30,7 @@ pub struct GitSyncStatus {
     pub is_main_role: bool,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_git_sync_status(state: State<DbState>) -> Result<GitSyncStatus, String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     
@@ -163,7 +163,7 @@ pub async fn trigger_git_sync(
     get_git_sync_status(state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_git_sync_device_label(
     state: State<DbState>,
     label: String,
@@ -176,7 +176,7 @@ pub fn set_git_sync_device_label(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_git_sync_main_role(
     auth: State<AuthState>,
     state: State<DbState>,
@@ -201,7 +201,7 @@ pub async fn list_git_sync_devices(
     }).await.map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_pending_promotions(
     state: State<DbState>,
 ) -> Result<Vec<serde_json::Value>, String> {

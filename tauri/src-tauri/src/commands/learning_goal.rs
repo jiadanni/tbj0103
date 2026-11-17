@@ -6,7 +6,7 @@ use crate::models::learning_goal::{
 use crate::services::workspace_hierarchy::{workspace_filter_sql, ANCESTORS_CTE_PREFIX};
 use tauri::State;
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_learning_goal(
     state: State<DbState>,
     req: CreateLearningGoalRequest,
@@ -31,7 +31,7 @@ pub fn create_learning_goal(
     Ok(g)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_learning_goals(
     state: State<DbState>,
     workspace_id: String,
@@ -71,7 +71,7 @@ pub fn list_learning_goals(
     Ok(items)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_learning_goal(
     state: State<DbState>,
     req: UpdateLearningGoalRequest,
@@ -101,7 +101,7 @@ pub fn update_learning_goal(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_learning_goal(auth: State<AuthState>, state: State<DbState>, id: String) -> Result<(), String> {
     require_auth_for_destructive_ops(&auth, &state)?;
     let conn = state.0.get().map_err(|e| e.to_string())?;

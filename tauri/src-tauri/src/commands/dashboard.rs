@@ -97,7 +97,7 @@ fn parse_layout(raw: &str) -> Option<DashboardLayout> {
         })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_dashboard_layout(
     state: State<DbState>,
     workspace_id: String,
@@ -116,7 +116,7 @@ pub fn get_dashboard_layout(
     Ok(default_layout())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_dashboard_layout(
     state: State<DbState>,
     workspace_id: String,
@@ -132,7 +132,7 @@ pub fn set_dashboard_layout(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reset_dashboard_layout(
     auth: State<AuthState>,
     state: State<DbState>,
@@ -236,7 +236,7 @@ fn snippet(raw: String, max_chars: usize) -> String {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_dashboard_summary(
     state: State<DbState>,
     workspace_id: String,
@@ -446,7 +446,7 @@ fn get_dashboard_summary_inner(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_review_topics(
     state: State<DbState>,
     workspace_id: String,

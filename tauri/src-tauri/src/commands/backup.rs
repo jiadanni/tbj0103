@@ -389,7 +389,7 @@ pub async fn create_backup(
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_backups(_state: State<DbState>) -> Result<Vec<BackupInfo>, String> {
     Ok(vec![])
 }
@@ -460,7 +460,7 @@ fn restore_backup_data(conn: &mut Connection, backup_json: &str) -> Result<Strin
     Ok(workspace_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_backup(auth: State<AuthState>, state: State<DbState>, _id: String) -> Result<(), String> {
     require_auth_for_destructive_ops(&auth, &state)?;
     Ok(())

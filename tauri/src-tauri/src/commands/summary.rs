@@ -34,7 +34,7 @@ pub async fn generate_summary(
     .await
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_summaries(
     state: State<'_, DbState>,
     session_id: String,

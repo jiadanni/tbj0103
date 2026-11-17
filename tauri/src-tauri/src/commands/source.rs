@@ -98,7 +98,7 @@ pub async fn create_source(
     Ok(src)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_sources(
     state: State<DbState>,
     workspace_id: String,
@@ -142,7 +142,7 @@ pub fn list_sources(
     Ok(items)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_source(state: State<DbState>, id: String) -> Result<Option<Source>, String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     let result = conn.query_row(
@@ -161,7 +161,7 @@ pub fn get_source(state: State<DbState>, id: String) -> Result<Option<Source>, S
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_source(
     state: State<DbState>,
     id: String,
@@ -193,7 +193,7 @@ pub fn update_source(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_source(auth: State<AuthState>, state: State<DbState>, id: String) -> Result<(), String> {
     require_auth_for_destructive_ops(&auth, &state)?;
     let conn = state.0.get().map_err(|e| e.to_string())?;
@@ -203,7 +203,7 @@ pub fn delete_source(auth: State<AuthState>, state: State<DbState>, id: String) 
 }
 
 /// Chunk source content and mark as processed.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn process_source(state: State<DbState>, id: String) -> Result<i64, String> {
     let mut conn = state.0.get().map_err(|e| e.to_string())?;
     let content: String = conn
