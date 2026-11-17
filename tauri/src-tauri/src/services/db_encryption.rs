@@ -346,3 +346,133 @@ pub fn decrypt_in_place(db_path: &Path, dek: &[u8; DEK_LEN]) -> Result<(), Strin
         .map_err(|e| format!("Failed to swap plain DB into place: {e}"))?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn test_create_and_unwrap_sidecar_round_trip() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("test.db");
+        let pin = "123456";
+
+        let created_dek = create_sidecar(&db_path, pin).expect("create_sidecar should succeed");
+        assert!(sidecar_exists(&db_path));
+
+        let unwrapped_dek =
+            unwrap_dek_with_pin(&db_path, pin).expect("unwrap_dek_with_pin should succeed");
+        assert_eq!(*created_dek, *unwrapped_dek);
+    }
+
+    #[test]
+    fn test_unwrap_wrong_pin_fails() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("test.db");
+        let pin = "123456";
+
+        create_sidecar(&db_path, pin).unwrap();
+
+        let err = unwrap_dek_with_pin(&db_path, "654321").unwrap_err();
+        assert_eq!(err, "Incorrect PIN.");
+    }
+
+    #[test]
+    fn test_rewrap_dek_rotates_kek() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("test.db");
+        let old_pin = "123456";
+        let new_pin = "987654";
+
+        let dek = create_sidecar(&db_path, old_pin).unwrap();
+        rewrap_dek(&db_path, &dek, new_pin).expect("rewrap_dek should succeed");
+
+        // Old PIN must fail now
+        let err = unwrap_dek_with_pin(&db_path, old_pin).unwrap_err();
+        assert_eq!(err, "Incorrect PIN.");
+
+        // New PIN returns same DEK
+        let unwrapped = unwrap_dek_with_pin(&db_path, new_pin).expect("unwrap with new PIN");
+        assert_eq!(*dek, *unwrapped);
+    }
+
+    #[test]
+    fn test_encrypt_in_place_and_decrypt_in_place_round_trip() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("test.db");
+        let pin = "123456";
+
+        // 1. Create a plain DB and insert some data
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT);
+                 INSERT INTO items (name) VALUES ('alpha'), ('beta');",
+            )
+            .unwrap();
+        }
+
+        let dek = create_sidecar(&db_path, pin).unwrap();
+
+        // 2. Encrypt in place
+        encrypt_in_place(&db_path, &dek).expect("encrypt_in_place should succeed");
+
+        // 3. Opening without key should fail when querying rows
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            let res = conn.query_row("SELECT count(*) FROM items", [], |r| r.get::<_, i64>(0));
+            assert!(res.is_err(), "Plain connection should fail on encrypted DB");
+        }
+
+        // 4. Opening with apply_key should succeed and read data
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            apply_key(&conn, &dek).expect("apply_key should succeed");
+            let count: i64 = conn
+                .query_row("SELECT count(*) FROM items", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(count, 2);
+            let name: String = conn
+                .query_row("SELECT name FROM items WHERE id = 1", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(name, "alpha");
+        }
+
+        // 5. Decrypt in place
+        decrypt_in_place(&db_path, &dek).expect("decrypt_in_place should succeed");
+
+        // 6. Plain connection can read rows again without key
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            let count: i64 = conn
+                .query_row("SELECT count(*) FROM items", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(count, 2);
+            let name: String = conn
+                .query_row("SELECT name FROM items WHERE id = 2", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(name, "beta");
+        }
+    }
+
+    #[test]
+    fn test_pending_action_survives_serialization() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("test.db");
+        let pin = "123456";
+
+        let mut sidecar = build_sidecar_for_pin(pin).unwrap();
+        sidecar.pending_action = Some("encrypt".to_string());
+        write_sidecar(&db_path, &sidecar).expect("write_sidecar with pending_action");
+
+        let read_back = read_sidecar(&db_path).expect("read_sidecar");
+        assert_eq!(read_back.pending_action, Some("encrypt".to_string()));
+        assert_eq!(read_back.version, SIDECAR_VERSION);
+
+        // Also verify unwrap still works when pending_action is set
+        let unwrapped =
+            unwrap_dek_with_pin(&db_path, pin).expect("unwrap with pending_action set");
+        assert_ne!(*unwrapped, [0u8; DEK_LEN]);
+    }
+}
