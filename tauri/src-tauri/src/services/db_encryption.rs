@@ -16,16 +16,16 @@ use zeroize::{Zeroize, Zeroizing};
 
 pub const SIDECAR_FILENAME: &str = "aetherium.db.keywrap";
 
-const SIDECAR_VERSION: u32 = 1;
+pub const SIDECAR_VERSION: u32 = 2;
 const KDF_KIND: &str = "argon2id";
 const DEK_LEN: usize = 32;
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 12;
 
-// Argon2id parameters: 64 MiB, 3 iterations, parallelism 1.
-// ~300ms on a modern laptop — fine for a one-time unlock.
-const ARGON_MEM_KIB: u32 = 64 * 1024;
-const ARGON_ITERS: u32 = 3;
+// Argon2id v2 parameters: 256 MiB, 4 iterations, parallelism 1.
+// Hardened against offline GPU/ASIC brute-force attacks.
+const ARGON_MEM_KIB: u32 = 256 * 1024;
+const ARGON_ITERS: u32 = 4;
 const ARGON_PAR: u32 = 1;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -474,5 +474,54 @@ mod tests {
         let unwrapped =
             unwrap_dek_with_pin(&db_path, pin).expect("unwrap with pending_action set");
         assert_ne!(*unwrapped, [0u8; DEK_LEN]);
+    }
+
+    #[test]
+    fn test_v1_sidecar_unwraps_and_upgrades_to_v2_on_rewrap() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("test.db");
+        let old_pin = "123456";
+        let new_pin = "new_passphrase_789";
+
+        // Manually build a legacy v1 sidecar (64 MiB, 3 iters, version 1)
+        let mut dek = Zeroizing::new([0u8; DEK_LEN]);
+        rand::thread_rng().fill_bytes(&mut *dek);
+        let salt = random_bytes(SALT_LEN);
+        let kek = derive_kek(old_pin.as_bytes(), &salt, 64 * 1024, 3, 1).unwrap();
+        let nonce_bytes = random_bytes(NONCE_LEN);
+        let cipher = Aes256Gcm::new_from_slice(&*kek).unwrap();
+        let nonce = Nonce::from_slice(&nonce_bytes);
+        let wrapped = cipher.encrypt(nonce, dek.as_slice()).unwrap();
+
+        let v1_sidecar = Sidecar {
+            version: 1,
+            kdf: KDF_KIND.to_string(),
+            kdf_mem_kib: 64 * 1024,
+            kdf_iters: 3,
+            kdf_par: 1,
+            salt: hex_encode(&salt),
+            nonce: hex_encode(&nonce_bytes),
+            wrapped_dek: hex_encode(&wrapped),
+            created_at: chrono::Utc::now().to_rfc3339(),
+            pending_action: None,
+        };
+        write_sidecar(&db_path, &v1_sidecar).unwrap();
+
+        // 1. Verify v1 sidecar unwrap works transparently
+        let unwrapped = unwrap_dek_with_pin(&db_path, old_pin).expect("v1 unwrap succeeds");
+        assert_eq!(*dek, *unwrapped);
+
+        // 2. Call rewrap_dek to rotate KEK and upgrade parameters
+        rewrap_dek(&db_path, &unwrapped, new_pin).expect("rewrap succeeds");
+
+        // 3. Verify upgraded sidecar is v2 with 256 MiB and 4 iters
+        let upgraded_sidecar = read_sidecar(&db_path).unwrap();
+        assert_eq!(upgraded_sidecar.version, 2);
+        assert_eq!(upgraded_sidecar.kdf_mem_kib, 256 * 1024);
+        assert_eq!(upgraded_sidecar.kdf_iters, 4);
+
+        // 4. Verify unwrap with new PIN succeeds on upgraded sidecar
+        let new_unwrapped = unwrap_dek_with_pin(&db_path, new_pin).expect("v2 unwrap succeeds");
+        assert_eq!(*dek, *new_unwrapped);
     }
 }
