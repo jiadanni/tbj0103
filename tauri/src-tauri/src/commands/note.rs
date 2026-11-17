@@ -8,7 +8,7 @@ use crate::services::{linking_engine, note_template_engine};
 use std::collections::HashMap;
 use tauri::State;
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_note(state: State<DbState>, req: CreateNoteRequest) -> Result<ProjectNote, String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     let now = chrono::Utc::now().to_rfc3339();
@@ -48,7 +48,7 @@ pub fn create_note(state: State<DbState>, req: CreateNoteRequest) -> Result<Proj
     Ok(note)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_notes(
     state: State<DbState>,
     workspace_id: String,
@@ -91,7 +91,7 @@ pub fn list_notes(
     Ok(items)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_note(state: State<DbState>, id: String) -> Result<Option<ProjectNote>, String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     let result = conn.query_row(
@@ -124,7 +124,7 @@ pub fn get_note(state: State<DbState>, id: String) -> Result<Option<ProjectNote>
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_note(state: State<DbState>, req: UpdateNoteRequest) -> Result<(), String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     let now = chrono::Utc::now().to_rfc3339();
@@ -152,7 +152,7 @@ pub fn update_note(state: State<DbState>, req: UpdateNoteRequest) -> Result<(), 
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_note(auth: State<AuthState>, state: State<DbState>, id: String) -> Result<(), String> {
     require_auth_for_destructive_ops(&auth, &state)?;
     let conn = state.0.get().map_err(|e| e.to_string())?;
@@ -164,7 +164,7 @@ pub fn delete_note(auth: State<AuthState>, state: State<DbState>, id: String) ->
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_or_create_daily_note(
     state: State<DbState>,
     req: GetOrCreateDailyNoteRequest,
@@ -209,7 +209,7 @@ pub fn get_or_create_daily_note(
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_daily_notes_in_range(
     state: State<DbState>,
     workspace_id: String,
@@ -254,7 +254,7 @@ pub fn list_daily_notes_in_range(
     Ok(items)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_templates(
     state: State<DbState>,
     workspace_id: String,
@@ -289,7 +289,7 @@ pub fn list_templates(
     Ok(items)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_template(
     state: State<DbState>,
     workspace_id: String,
@@ -322,7 +322,7 @@ pub fn create_template(
 
 /// Apply a note template with variable substitution and return rendered content.
 /// `extra_vars` overrides built-in date/time variables (e.g. `title`, `project`).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn apply_template(
     state: State<DbState>,
     template_id: String,
@@ -340,7 +340,7 @@ pub fn apply_template(
 }
 
 /// Get all `concept_mentions` entries that point to notes linking to a given concept.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_backlinks(
     state: State<DbState>,
     workspace_id: String,
@@ -351,7 +351,7 @@ pub fn get_backlinks(
 }
 
 /// Return all concept names linked from a specific note.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_note_outbound_links(
     state: State<DbState>,
     note_id: String,
@@ -361,7 +361,7 @@ pub fn get_note_outbound_links(
 }
 
 /// Update a daily note's content, mood, and productivity.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_daily_note(
     state: State<DbState>,
     id: String,
@@ -385,7 +385,7 @@ pub fn update_daily_note(
 }
 
 /// Delete a custom (non-built-in) note template.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_template(auth: State<AuthState>, state: State<DbState>, id: String) -> Result<(), String> {
     require_auth_for_destructive_ops(&auth, &state)?;
     let conn = state.0.get().map_err(|e| e.to_string())?;
@@ -409,7 +409,7 @@ pub fn delete_template(auth: State<AuthState>, state: State<DbState>, id: String
 }
 
 /// Update a custom template's name, content, or icon.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_template(
     state: State<DbState>,
     id: String,
