@@ -125,7 +125,7 @@ pub async fn create_memory(
     Ok(memory)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_memories(state: State<DbState>, workspace_id: String) -> Result<Vec<Memory>, String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     let sql = format!(
@@ -141,7 +141,7 @@ pub fn list_memories(state: State<DbState>, workspace_id: String) -> Result<Vec<
     Ok(items)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_global_memories(state: State<DbState>) -> Result<Vec<Memory>, String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
     let sql = format!(
@@ -199,7 +199,7 @@ pub async fn update_memory(
     Ok(memory)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_memory(auth: State<AuthState>, state: State<DbState>, id: String) -> Result<(), String> {
     require_auth_for_destructive_ops(&auth, &state)?;
     let conn = state.0.get().map_err(|e| e.to_string())?;
@@ -208,7 +208,7 @@ pub fn delete_memory(auth: State<AuthState>, state: State<DbState>, id: String) 
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_workspace_facts(auth: State<AuthState>, state: State<DbState>, workspace_id: String) -> Result<i64, String> {
     require_auth_for_destructive_ops(&auth, &state)?;
     let conn = state.0.get().map_err(|e| e.to_string())?;
@@ -220,7 +220,7 @@ pub fn delete_workspace_facts(auth: State<AuthState>, state: State<DbState>, wor
     .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_active_memories(
     state: State<DbState>,
     workspace_id: String,
@@ -240,7 +240,7 @@ pub fn get_active_memories(
     Ok(items)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_all_memories(
     auth: State<AuthState>,
     state: State<DbState>,
@@ -262,7 +262,7 @@ pub fn delete_all_memories(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn deactivate_all_memories(
     auth: State<AuthState>,
     state: State<DbState>,
@@ -499,7 +499,7 @@ fn row_to_summary(row: &rusqlite::Row) -> rusqlite::Result<MemorySummary> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_memory_summary(
     state: State<DbState>,
     scope: String,
@@ -526,7 +526,7 @@ pub fn get_memory_summary(
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn upsert_memory_summary(
     state: State<DbState>,
     scope: String,
@@ -710,7 +710,7 @@ fn row_to_snapshot(row: &rusqlite::Row) -> rusqlite::Result<MemorySummarySnapsho
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_memory_summary_snapshots(
     state: State<DbState>,
     scope: String,
@@ -744,7 +744,7 @@ pub fn list_memory_summary_snapshots(
     Ok(items)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn restore_memory_summary_snapshot(
     state: State<DbState>,
     snapshot_id: String,
