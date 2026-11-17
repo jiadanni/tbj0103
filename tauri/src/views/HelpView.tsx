@@ -126,6 +126,7 @@ export default function HelpView() {
           prose-a:text-[var(--accent-color)]
           prose-hr:border-[var(--border-color)]">
           <ReactMarkdown
+            skipHtml
             remarkPlugins={[remarkGfm, remarkMath]}
             rehypePlugins={[rehypeKatex]}
             components={markdownComponents}

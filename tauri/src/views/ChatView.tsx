@@ -19,7 +19,8 @@ import ChatMessageBubble from "../components/ChatMessageBubble";
 import ChatMinimap from "../components/ChatMinimap";
 import { Tooltip } from "../components/Tooltip";
 import SuccessDialog from "../components/SuccessDialog";
-import { useScopedChat, useScopedFolders, useScopedWorkspace, useWorkspacePane, useBubbleUpFlag } from "../lib/workspacePane";
+import { isSafeExternalUrl } from "../lib/markdownAst";
+import { useScopedChat, useScopedFolders, useScopedWorkspace, useWorkspacePane, useBubbleUpFlag, useScopedTopicSignature } from "../lib/workspacePane";
 import {
   mergeComposerInput,
   type ComposerSuggestion,
@@ -237,6 +238,8 @@ function persistedUserMessageWithFallback(optimistic: Message, persisted: Messag
   };
 }
 
+const EMPTY_MESSAGES: Message[] = [];
+
 export default function ChatView() {
   chatViewDiag("ChatView render");
   const navigate = useNavigate();
@@ -250,7 +253,7 @@ export default function ChatView() {
   const [branchBannerDismissed, setBranchBannerDismissed] = useState(false);
   const globalSessions = useChatStore((s) => s.sessions);
   // Granular selectors to avoid re-rendering entire view on every message update in background sessions
-  const activeChatMessages = useChatStore(useCallback((s) => activeChatId ? (s.messages[activeChatId] ?? []) : [], [activeChatId]));
+  const activeChatMessages = useChatStore(useCallback((s) => activeChatId ? (s.messages[activeChatId] ?? EMPTY_MESSAGES) : EMPTY_MESSAGES, [activeChatId]));
   const hasLoadedActiveMessages = useChatStore(useCallback((s) => activeChatId ? s.messages[activeChatId] !== undefined : false, [activeChatId]));
   const setMessages = useChatStore((s) => s.setMessages);
   const appendMessage = useChatStore((s) => s.appendMessage);
@@ -273,7 +276,7 @@ export default function ChatView() {
     setActiveFolderId: setScopedFolderId,
     activeWorkspaceId: scopedWorkspaceId,
   } = useScopedWorkspace();
-  const activeTopicSignature = useWorkspaceStore((s) => s.activeTopicSignature);
+  const activeTopicSignature = useScopedTopicSignature();
   const setActiveTopicSignature = useWorkspaceStore((s) => s.setActiveTopicSignature);
   const setWorkspaceTopicSignature = useWorkspaceStore((s) => s.setWorkspaceTopicSignature);
   const setMigrationSuggestion = useWorkspaceStore((s) => s.setMigrationSuggestion);
@@ -288,6 +291,7 @@ export default function ChatView() {
   const saveCompareA = useSettingsStore((s) => s.setCompareModelA);
   const saveCompareB = useSettingsStore((s) => s.setCompareModelB);
   const modelLabels = useSettingsStore((s) => s.modelLabels);
+  const showUnmanagedModels = useSettingsStore((s) => s.showUnmanagedModels);
   const skipLinkConfirm = useSettingsStore((s) => s.skipLinkConfirm);
   const setSkipLinkConfirm = useSettingsStore((s) => s.setSkipLinkConfirm);
   const showGenInfo = useSettingsStore((s) => s.showGenInfo);
@@ -639,6 +643,9 @@ export default function ChatView() {
   const [linkDontAsk, setLinkDontAsk] = useState(false);
 
   const handleLinkClick = useCallback((href: string) => {
+    if (!isSafeExternalUrl(href)) {
+      return;
+    }
     if (skipLinkConfirm) {
       open(href);
     } else {
@@ -648,7 +655,7 @@ export default function ChatView() {
   }, [skipLinkConfirm]);
 
   const confirmOpenLink = useCallback(() => {
-    if (pendingLink) { open(pendingLink); }
+    if (pendingLink && isSafeExternalUrl(pendingLink)) { open(pendingLink); }
     if (linkDontAsk) { setSkipLinkConfirm(true); }
     setPendingLink(null);
   }, [pendingLink, linkDontAsk, setSkipLinkConfirm]);
@@ -1580,7 +1587,7 @@ export default function ChatView() {
       const nextAvailableModels = [
         ...enabledInstalledOllamaModels,
         ...enabledNonOllamaModels,
-        ...unmanagedInstalledModels,
+        ...(showUnmanagedModels ? unmanagedInstalledModels : []),
       ];
 
       // Keep session model in the list ONLY if it's already selected, 
@@ -1605,7 +1612,7 @@ export default function ChatView() {
       setSelectedModel((current) => shouldAdoptSessionModel ? sessionModel : current);
       syncedSessionModelRef.current = { sessionId: activeChatId, modelName: sessionModel };
     });
-  }, [ollamaUrl, activeChatId, activeSession?.model_name, preferredModel, modelRefreshCounter]);
+  }, [ollamaUrl, activeChatId, activeSession?.model_name, preferredModel, modelRefreshCounter, showUnmanagedModels]);
 
   // Scroll to bottom on new messages or session switch.
   // During active streaming, followOutput="auto" on the Virtuoso component owns

@@ -151,11 +151,21 @@ function RoadmapGraphInner(
     return counts;
   }, [links]);
 
+  const nodesById = useMemo(() => {
+    const map = new Map<string, ConceptNode>();
+    for (const node of nodes) {
+      map.set(node.id, node);
+    }
+    return map;
+  }, [nodes]);
+
+  const resolvedAccentColor = useMemo(() => getResolvedColor("var(--accent-color)"), []);
+
   // Resolve the hovered node id to the data the hover card renders. Kept as a
   // memo so moving the pointer within one node does not rebuild the rows.
   const hoveredTooltip = useMemo(() => {
     if (!hovered) { return null; }
-    const node = nodes.find((n) => n.id === hovered.id);
+    const node = nodesById.get(hovered.id);
     if (!node) { return null; }
     return {
       x: hovered.x,
@@ -167,7 +177,7 @@ function RoadmapGraphInner(
         linkCount: linkCountById.get(node.id),
       }),
     };
-  }, [hovered, nodes, conceptStats, linkCountById]);
+  }, [hovered, nodesById, conceptStats, linkCountById]);
 
   // Stale section IDs (kept across data refreshes) are filtered out lazily
   // inside the layout memo below rather than via a setState-in-effect pass.
@@ -325,6 +335,10 @@ function RoadmapGraphInner(
     });
 
     const visibleNodes: PositionedNode[] = laidTrees.flatMap((t) => t.treeNodes);
+    const visibleNodesById = new Map<string, PositionedNode>();
+    for (const n of visibleNodes) {
+      visibleNodesById.set(n.data.id, n);
+    }
     const hierarchyLinks: PositionedLink[] = laidTrees.flatMap((t) => t.treeLinks);
 
     const padding = 40;
@@ -335,7 +349,7 @@ function RoadmapGraphInner(
       maxY: packed.height + padding,
     };
 
-    return { visibleNodes, hierarchyLinks, bbox };
+    return { visibleNodes, visibleNodesById, hierarchyLinks, bbox };
   }, [nodes, links, expandedSections, dims]);
 
   // Compute the transform that fits the current layout into the viewport.
@@ -529,8 +543,8 @@ function RoadmapGraphInner(
           {links
             .filter((l) => l.link_type !== "part_of")
             .map((link) => {
-              const src = layout.visibleNodes.find((n) => n.data.id === link.source_id);
-              const tgt = layout.visibleNodes.find((n) => n.data.id === link.target_id);
+              const src = layout.visibleNodesById.get(link.source_id);
+              const tgt = layout.visibleNodesById.get(link.target_id);
               if (!src || !tgt) { return null; }
               const color = link.link_type === "prerequisite" ? "#f59e0b"
                 : link.link_type === "supports" ? "#34d399"
@@ -593,7 +607,7 @@ function RoadmapGraphInner(
             const dotR = isChapter ? 3.5 : 3;
             const labelX = padX + dotR * 2 + 7;
 
-            const sourceNode = nodes.find((n) => n.id === d.data.id) ?? null;
+            const sourceNode = nodesById.get(d.data.id) ?? null;
 
             // Section expansion affordance: pill hanging off the bottom of the
             // section box, showing chevron-down + count when collapsed, or
@@ -677,7 +691,7 @@ function RoadmapGraphInner(
                   cx={padX + dotR}
                   cy={textTop}
                   r={dotR}
-                  fill={getResolvedColor(typeColor)}
+                  fill={typeColor.startsWith("var(") ? resolvedAccentColor : typeColor}
                   opacity={isSelected ? 1 : 0.8}
                 />
                 {/* Label block, left-aligned beside the dot. */}

@@ -94,6 +94,7 @@ export default function FlashcardReviewView({
   const { activeWorkspaceId } = useScopedWorkspace();
   const includeDescendants = useBubbleUpFlag();
   const preferredModel = useSettingsStore((s) => s.preferredModel);
+  const flashcardModel = useSettingsStore((s) => s.flashcardModel);
   const ollamaUrl = useSettingsStore((s) => s.ollamaUrl);
 
   const composerMode = useSettingsStore((s) => s.composerMode);
@@ -136,7 +137,7 @@ export default function FlashcardReviewView({
   const [cardCount, setCardCount] = useState(5);
   const [isGenerating, setIsGenerating] = useState(false);
   const [generateError, setGenerateError] = useState("");
-  const [selectedModel, setSelectedModel] = useState(preferredModel || "");
+  const [selectedModel, setSelectedModel] = useState(flashcardModel || preferredModel || "");
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [aiModels, setAiModels] = useState<AiModel[]>([]);
 

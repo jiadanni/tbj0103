@@ -5,7 +5,7 @@
  * Body: masonry of fixed-width cards (notes + sources) using CSS columns.
  * Click a card → expanded modal editor (notes editable; sources show detail).
  */
-import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
+import React, { useEffect, useState, useCallback, useMemo, useRef, useDeferredValue } from "react";
 import {
   Plus, Trash2, Tag, Pin, FileText, Save, Sparkles, Loader,
   Upload, Globe, Cpu, X, ExternalLink, File, Search,
@@ -15,6 +15,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { readTextFile } from "@tauri-apps/plugin-fs";
 import { open as openShell } from "@tauri-apps/plugin-shell";
 import { api, type ProjectNote, type Source } from "../lib/api";
+import { isSafeExternalUrl } from "../lib/markdownAst";
 import { useWorkspaceStore } from "../stores/workspaceStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useScopedWorkspace, useBubbleUpFlag } from "../lib/workspacePane";
@@ -514,7 +515,7 @@ function SourceModal({
               <Cpu size={11} /> {source.chunk_count ?? 0} chunks
             </span>
           )}
-          {source.url && (
+          {source.url && isSafeExternalUrl(source.url) && (
             <Tooltip content="Open URL">
               <button
                 // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
@@ -572,6 +573,7 @@ function NoteLibrary() {
   const includeDescendants = useBubbleUpFlag();
   const isDemoMode = useWorkspaceStore((state) => state.isDemoMode);
   const preferredModel = useSettingsStore((s) => s.preferredModel);
+  const flashcardModel = useSettingsStore((s) => s.flashcardModel);
   const ollamaUrl = useSettingsStore((s) => s.ollamaUrl);
 
   const [notes, setNotes] = useState<ProjectNote[]>([]);
@@ -644,9 +646,10 @@ function NoteLibrary() {
     [notes, sources, drafts]
   );
 
+  const deferredQuery = useDeferredValue(query);
   const filtered = useMemo(() => {
-    if (!query.trim()) { return allItems; }
-    const q = query.toLowerCase();
+    if (!deferredQuery.trim()) { return allItems; }
+    const q = deferredQuery.toLowerCase();
     return allItems.filter((item) => {
       if (item.title.toLowerCase().includes(q)) { return true; }
       if (item.kind === "note") {
@@ -659,7 +662,7 @@ function NoteLibrary() {
       }
       return false;
     });
-  }, [allItems, query]);
+  }, [allItems, deferredQuery]);
 
   // ── Note actions ────────────────────────────────────────────────────
 
@@ -697,11 +700,12 @@ function NoteLibrary() {
   }
 
   async function generateFlashcardsFromOpenNote(content: string) {
-    if (!activeWorkspaceId || !preferredModel || !openNote || content.length < 50) { return; }
+    const modelToUse = flashcardModel || preferredModel;
+    if (!activeWorkspaceId || !modelToUse || !openNote || content.length < 50) { return; }
     setGeneratingFlashcards(true);
     try {
       const cards = await api.flashcard.extractFromContent(
-        openNote.workspace_id, content, "note", preferredModel, openNote.id, ollamaUrl || undefined
+        openNote.workspace_id, content, "note", modelToUse, openNote.id, ollamaUrl || undefined
       );
       if (cards.length > 0) {
         await message(`Generated ${cards.length} flashcard${cards.length !== 1 ? "s" : ""} from this note.`, { title: "Flashcards" });
@@ -746,7 +750,7 @@ function NoteLibrary() {
   }
 
   async function addWebCapture() {
-    if (!activeWorkspaceId || !newUrl.trim()) { return; }
+    if (!activeWorkspaceId || !isSafeExternalUrl(newUrl.trim())) { return; }
     setSavingCapture(true);
     try {
       const src = await api.source.create({

@@ -204,13 +204,12 @@ pub fn assemble_context(
     conn: &Connection,
     workspace_id: &str,
     session_id: &str,
-    _model_name: &str,
+    model_name: &str,
     _options: &std::collections::HashMap<String, serde_json::Value>,
     query_embedding: Option<&[f32]>,
 ) -> Result<(Vec<OllamaMessage>, ContextSources), String> {
-    // Budget derived from the model's context window. Querying Ollama /api/show
-    // for the actual num_ctx will be added in a follow-up (phase 3).
-    let budget = budget_for_context_window(DEFAULT_CONTEXT_SIZE);
+    // Budget derived from the model's context window.
+    let budget = budget_for_context_window(context_size_for_model(model_name));
     let mut sources = ContextSources {
         memories_used: vec![],
         artifacts_used: vec![],

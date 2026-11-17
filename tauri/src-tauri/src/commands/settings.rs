@@ -568,6 +568,7 @@ pub async fn get_settings(app: AppHandle, state: State<'_, DbState>) -> Result<S
         };
         let __t_body = __t2.elapsed();
         let __total = __t0.elapsed();
+        crate::ollama::client::set_ollama_remote_enabled(__settings.ollama_remote_enabled);
         crate::logging::log_buffered(
             "info",
             "settings",
@@ -612,7 +613,9 @@ pub fn update_settings(
         normalized_quick_search_shortcut.clone(),
     )?;
 
-    set_json_setting(&conn, "preferred_model", &settings.preferred_model)?;
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+
+    set_json_setting(&tx, "preferred_model", &settings.preferred_model)?;
     set_json_setting(&conn, "background_model", &settings.background_model)?;
     set_json_setting(&conn, "summarization_model", &settings.summarization_model)?;
     set_json_setting(
@@ -913,6 +916,9 @@ pub fn update_settings(
         "inference_job_runs_retention_days",
         &retention_days.to_string(),
     )?;
+
+    tx.commit().map_err(|e| e.to_string())?;
+    crate::ollama::client::set_ollama_remote_enabled(settings.ollama_remote_enabled);
 
     if settings.start_at_login {
         if let Err(err) = app.autolaunch().enable() {

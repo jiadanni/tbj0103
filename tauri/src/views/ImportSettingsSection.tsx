@@ -2628,17 +2628,24 @@ export default function ImportSettingsSection() {
                 <div className="flex-1 min-h-0 flex flex-row items-stretch divide-x divide-[var(--border-color)] overflow-hidden rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)]">
                   {/* ── Master: project list ───────────────────────── */}
                   <div className="flex-1 min-h-0 min-w-0 flex flex-col divide-y divide-[var(--border-color)] overflow-y-auto w-[26%] max-w-[26%]">
-                    {claudeProjects.map((proj) => {
+                    {(() => {
+                      const assignedCountByProject = new Map<string, number>();
+                      for (const projUuid of Object.values(chatAssignments)) {
+                        if (projUuid) {
+                          assignedCountByProject.set(projUuid, (assignedCountByProject.get(projUuid) ?? 0) + 1);
+                        }
+                      }
+                      const sliderDeltaByProject = new Map<string, number>();
+                      for (const mv of Object.values(sliderMoves)) {
+                        if (mv.to) { sliderDeltaByProject.set(mv.to, (sliderDeltaByProject.get(mv.to) ?? 0) + 1); }
+                        if (mv.from) { sliderDeltaByProject.set(mv.from, (sliderDeltaByProject.get(mv.from) ?? 0) - 1); }
+                      }
+                      return claudeProjects.map((proj) => {
                       const checked = claudeSelectedFolders.has(proj.uuid);
-                      const assignedCount = Object.values(chatAssignments).filter((p) => p === proj.uuid).length;
+                      const assignedCount = assignedCountByProject.get(proj.uuid) ?? 0;
                       const totalChats = proj.conversation_count + assignedCount;
                       const isFocused = focusedProjectUuid === proj.uuid;
-                      // Net gain/loss from the last threshold-slider change.
-                      let sliderDelta = 0;
-                      for (const mv of Object.values(sliderMoves)) {
-                        if (mv.to === proj.uuid) { sliderDelta += 1; }
-                        if (mv.from === proj.uuid) { sliderDelta -= 1; }
-                      }
+                      const sliderDelta = sliderDeltaByProject.get(proj.uuid) ?? 0;
                       return (
                         <div
                           key={proj.uuid}
@@ -2689,7 +2696,8 @@ export default function ImportSettingsSection() {
                           </div>
                         </div>
                       );
-                    })}
+                    });
+                    })()}
                   </div>
 
                   {/* ── Detail: focused project ────────────────────── */}
@@ -3037,6 +3045,7 @@ export default function ImportSettingsSection() {
                   const assignedTotal = Object.values(chatAssignments).filter((p) => !!p).length;
                   const unassignedTotal = claudeOrphans.length - assignedTotal;
                   const projectsByUuid = new Map(claudeProjects.map((p) => [p.uuid, p] as const));
+                  const suggestionsByConvUuid = new Map(claudeSuggestions.map((s) => [s.conversation_uuid, s] as const));
                   // Destination name for an assignment/suggestion key — a real
                   // Claude project or a proposed new workspace.
                   const nameForKey = (key: string): string =>
@@ -3379,7 +3388,7 @@ export default function ImportSettingsSection() {
                               if (groupCollapsed) { return <div key={conv.uuid}>{groupHeader}</div>; }
                               const assigned = chatAssignments[conv.uuid] ?? null;
                               const ticked = claudeSelected.has(conv.uuid);
-                              const suggestion = claudeSuggestions.find((s) => s.conversation_uuid === conv.uuid);
+                              const suggestion = suggestionsByConvUuid.get(conv.uuid);
                               const suggestedProj = suggestion?.project_uuid ? projectsByUuid.get(suggestion.project_uuid) : null;
                               const previewOpen = previewConvUuid === conv.uuid;
                               // Generic-named chats (empty or literal "Untitled") get a

@@ -59,15 +59,29 @@ function WindowControls() {
 
   useEffect(() => {
     if (isMac) {return;}
+    let disposed = false;
     let unlisten: (() => void) | undefined;
 
-    appWindow.isMaximized().then(setIsMaximized);
+    appWindow.isMaximized().then((val) => {
+      if (!disposed) { setIsMaximized(val); }
+    });
 
     appWindow.onResized(() => {
-      appWindow.isMaximized().then(setIsMaximized);
-    }).then((fn) => { unlisten = fn; });
+      appWindow.isMaximized().then((val) => {
+        if (!disposed) { setIsMaximized(val); }
+      });
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
 
-    return () => { unlisten?.(); };
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, [appWindow]);
 
   if (isMac) {return null;}

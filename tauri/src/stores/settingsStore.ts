@@ -351,11 +351,12 @@ export const useSettingsStore = create<SettingsStore>()(
     {
       name: "aetherium-settings",
       storage: createJSONStorage(() => createDebouncedLocalStorage(200)),
-      // modelRefreshCounter and ollamaStatus are transient signals — never persist them.
+      // modelRefreshCounter, ollamaStatus, aboutYou, and promptInstructions are either
+      // transient signals or personal context hydrated from SQLite — never persist them to localStorage.
       partialize: (state) => {
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        const { modelRefreshCounter, ollamaStatus, ...rest } = state;
-        return rest as Omit<SettingsStore, "modelRefreshCounter" | "ollamaStatus">;
+        const { modelRefreshCounter, ollamaStatus, aboutYou, promptInstructions, ...rest } = state;
+        return rest as Omit<SettingsStore, "modelRefreshCounter" | "ollamaStatus" | "aboutYou" | "promptInstructions">;
       },
       merge: (persistedState, currentState) => {
         const persisted = persistedState as

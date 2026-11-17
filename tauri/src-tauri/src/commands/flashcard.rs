@@ -496,16 +496,26 @@ pub fn list_graph_flashcards(
     workspace_id: String,
 ) -> Result<Vec<LearningCard>, String> {
     let conn = state.0.get().map_err(|e| e.to_string())?;
-    let mut stmt = conn.prepare(
-        "SELECT lc.id, lc.workspace_id, lc.front, lc.back, lc.source_type, lc.source_id, lc.topic_id,
-                lc.ease_factor, lc.interval, lc.repetitions, lc.next_review_date, lc.last_reviewed_at, lc.created_at
-         FROM learning_cards lc
-         JOIN concept_nodes cn ON cn.id = lc.source_id
-         WHERE lc.workspace_id = ?1
-           AND lc.source_type = 'concept'
-           AND cn.workspace_id = ?1
-         ORDER BY lc.created_at DESC"
-    ).map_err(|e| e.to_string())?;
+    list_graph_flashcards_inner(&conn, &workspace_id)
+}
+
+fn list_graph_flashcards_inner(
+    conn: &rusqlite::Connection,
+    workspace_id: &str,
+) -> Result<Vec<LearningCard>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT lc.id, lc.workspace_id, lc.front, lc.back, lc.source_type, lc.source_id, lc.topic_id,
+                    lc.ease_factor, lc.interval, lc.repetitions, lc.next_review_date, lc.last_reviewed_at, lc.created_at,
+                    lc.generated_by_model, lc.kind, lc.difficulty, lc.difficulty_preset, lc.difficulty_label, lc.suspended_at
+             FROM learning_cards lc
+             JOIN concept_nodes cn ON cn.id = lc.source_id
+             WHERE lc.workspace_id = ?1
+               AND lc.source_type = 'concept'
+               AND cn.workspace_id = ?1
+             ORDER BY lc.created_at DESC",
+        )
+        .map_err(|e| e.to_string())?;
     let items = stmt
         .query_map(rusqlite::params![workspace_id], row_to_card)
         .map_err(|e| e.to_string())?
@@ -940,4 +950,45 @@ pub fn suggest_next_concept(
         avg_ease: 2.5,
         card_count: 0,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::test_utils::tests::setup_test_db;
+
+    #[test]
+    fn list_graph_flashcards_selects_all_row_to_card_columns() {
+        let pool = setup_test_db();
+        let conn = pool.get().unwrap();
+        let ws_id = "ws-graph-fc";
+        let concept_id = "concept-1";
+        let card_id = "card-1";
+
+        conn.execute(
+            "INSERT INTO workspaces (id, name, created_at, updated_at) VALUES (?1, 'WS', datetime('now'), datetime('now'))",
+            rusqlite::params![ws_id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO concept_nodes (id, workspace_id, name, concept_description, created_at, updated_at)
+             VALUES (?1, ?2, 'Rust', 'Systems programming language', datetime('now'), datetime('now'))",
+            rusqlite::params![concept_id, ws_id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO learning_cards (id, workspace_id, front, back, source_type, source_id, generated_by_model, kind, difficulty)
+             VALUES (?1, ?2, 'What is Rust?', 'A systems language', 'concept', ?3, 'qwen3:8b', 'qa', 3)",
+            rusqlite::params![card_id, ws_id, concept_id],
+        )
+        .unwrap();
+
+        let cards = list_graph_flashcards_inner(&conn, ws_id)
+            .expect("list_graph_flashcards should map all 19 columns without error");
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].id, card_id);
+        assert_eq!(cards[0].generated_by_model.as_deref(), Some("qwen3:8b"));
+        assert_eq!(cards[0].kind, "qa");
+        assert_eq!(cards[0].difficulty, Some(3));
+    }
 }

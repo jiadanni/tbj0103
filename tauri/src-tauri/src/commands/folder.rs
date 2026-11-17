@@ -49,12 +49,14 @@ pub fn delete_folder(auth: State<AuthState>, state: State<DbState>, id: String) 
 
 #[tauri::command]
 pub fn move_folder_to_workspace(
+    auth: State<AuthState>,
     state: State<DbState>,
     folder_id: String,
     target_workspace_id: String,
     chats_dir_state: State<ChatsDirState>,
     crypto: State<ChatCryptoState>,
 ) -> Result<Folder, String> {
+    require_auth_for_destructive_ops(&auth, &state)?;
     let mut conn = state.0.get().map_err(|e| e.to_string())?;
     let pass = crypto.0.lock().map_err(|e| e.to_string())?.clone();
     folder_service::move_to_workspace(

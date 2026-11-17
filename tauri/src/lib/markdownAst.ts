@@ -32,6 +32,12 @@ const processor = unified()
   .use([rehypeKatex]);
 
 const safeProtocol = /^(https?|ircs?|mailto|xmpp)$/i;
+const externalHttpProtocol = /^https?:\/\//i;
+
+export function isSafeExternalUrl(url: string | null | undefined): boolean {
+  if (!url) { return false; }
+  return externalHttpProtocol.test(url.trim());
+}
 
 // Copied verbatim from react-markdown's defaultUrlTransform so cached trees
 // get byte-identical URL sanitisation (drops javascript:, vbscript:, data:).

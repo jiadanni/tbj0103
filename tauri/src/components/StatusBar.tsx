@@ -778,6 +778,7 @@ export default function StatusBar() {
 
   // Listen for background-task-prompt events (confirmation requests).
   useEffect(() => {
+    let disposed = false;
     let unlistenFn: (() => void) | null = null;
     const timers = promptTimersRef.current;
 
@@ -790,7 +791,7 @@ export default function StatusBar() {
     };
 
     const setup = async () => {
-      unlistenFn = await api.listenBackgroundTaskPrompt((payload: BackgroundTaskPromptEvent) => {
+      const fn = await api.listenBackgroundTaskPrompt((payload: BackgroundTaskPromptEvent) => {
         const { task_type, status, mode, heavy_model, small_model, timeout_seconds } = payload;
         if (status === "pending") {
           if (mode !== "confirm_only" && mode !== "dual_model") { return; }
@@ -823,10 +824,16 @@ export default function StatusBar() {
           });
         }
       });
+      if (disposed) {
+        fn();
+      } else {
+        unlistenFn = fn;
+      }
     };
 
     void setup();
     return () => {
+      disposed = true;
       unlistenFn?.();
       for (const t of timers.values()) { clearTimeout(t); }
       timers.clear();

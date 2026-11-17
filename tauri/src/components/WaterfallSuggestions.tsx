@@ -98,14 +98,25 @@ function useRotatingSlots(suggestions: ComposerSuggestion[], slotCount: number) 
 
   useEffect(() => {
     if (!canCycle) { return; }
+    let fadeTimer: number | null = null;
     const tick = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) { return; }
       setFading(true);
-      window.setTimeout(() => {
+      if (fadeTimer !== null) {
+        window.clearTimeout(fadeTimer);
+      }
+      fadeTimer = window.setTimeout(() => {
+        fadeTimer = null;
         setPage((p) => p + 1);
         setFading(false);
       }, FADE_MS);
     }, CYCLE_MS);
-    return () => window.clearInterval(tick);
+    return () => {
+      window.clearInterval(tick);
+      if (fadeTimer !== null) {
+        window.clearTimeout(fadeTimer);
+      }
+    };
   }, [canCycle]);
 
   const arranged = useMemo(() => {

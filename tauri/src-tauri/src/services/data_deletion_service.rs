@@ -152,6 +152,10 @@ pub fn resolve_workspaces(conn: &Connection, req: &DataDeletionRequest) -> Resul
 
 fn build_in_clause(ids: &[String]) -> String {
     ids.iter()
+        .filter(|id| {
+            !id.is_empty()
+                && !id.chars().any(|c| c.is_control() || c == ';' || c == '\0')
+        })
         .map(|id| format!("'{}'", id.replace('\'', "''")))
         .collect::<Vec<_>>()
         .join(",")
@@ -1056,7 +1060,7 @@ mod tests {
 
         // Notes
         conn.execute("INSERT INTO project_notes (id, workspace_id, title, content) VALUES ('pn-1', 'ws-1', 'Project Note', 'text')", []).unwrap();
-        conn.execute("INSERT INTO daily_notes (id, workspace_id, date, content) VALUES ('dn-1', 'ws-1', '2026-09-01', 'daily text')", []).unwrap();
+        conn.execute("INSERT INTO daily_notes (id, workspace_id, date, content) VALUES ('dn-1', 'ws-1', date('now'), 'daily text')", []).unwrap();
         conn.execute("INSERT INTO note_templates (id, workspace_id, name, content, is_built_in) VALUES ('nt-custom', 'ws-1', 'Custom Template', 'template', 0)", []).unwrap();
         conn.execute("INSERT INTO note_templates (id, workspace_id, name, content, is_built_in) VALUES ('nt-builtin', 'ws-1', 'Builtin Template', 'template', 1)", []).unwrap();
 

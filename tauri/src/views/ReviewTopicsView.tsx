@@ -2,8 +2,7 @@ import { useEffect, useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, ArrowRight, AlertTriangle, Target, Clock } from "lucide-react";
 import { api, type ReviewTopic } from "../lib/api";
-import { useWorkspaceStore } from "../stores/workspaceStore";
-import { useBubbleUpFlag } from "../lib/workspacePane";
+import { useBubbleUpFlag, useScopedWorkspace } from "../lib/workspacePane";
 
 function reasonIcon(kind: string) {
   switch (kind) {
@@ -29,7 +28,7 @@ function reasonLabel(kind: string): string {
 
 export default function ReviewTopicsView() {
   const navigate = useNavigate();
-  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+  const { activeWorkspaceId } = useScopedWorkspace();
   const includeDescendants = useBubbleUpFlag();
   const [topics, setTopics] = useState<ReviewTopic[] | null>(null);
   const [error, setError] = useState<string | null>(null);

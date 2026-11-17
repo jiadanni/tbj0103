@@ -113,6 +113,8 @@ function ipcSlowThresholdMs(command: string): number {
       return 3_000;
     case "list_models":
     case "list_models_fresh":
+    case "list_loaded_models":
+    case "unload_model":
     case "ensure_ollama_running":
       return 1_500;
     default:
@@ -2445,6 +2447,22 @@ export const api = {
       );
     },
     stopStream: (sessionId: string) => invoke<void>("stop_stream", { sessionId }),
+    unloadModel: (model: string, ollamaUrl?: string) => {
+      const requestId = createRequestId();
+      return invokeObserved<void>(
+        "unload_model",
+        { model, ollamaUrl, requestId },
+        { requestId, layer: "tauri-ipc", provider: "ollama", model, ollamaUrl },
+      );
+    },
+    listLoadedModels: (ollamaUrl?: string) => {
+      const requestId = createRequestId();
+      return invokeObserved<Array<{ name: string; size: number; size_vram: number; expires_at?: string }>>(
+        "list_loaded_models",
+        { ollamaUrl, requestId },
+        { requestId, layer: "tauri-ipc", provider: "ollama", ollamaUrl },
+      );
+    },
   },
 
   mlx: {
@@ -2708,6 +2726,13 @@ export const api = {
       invoke<MemorySummarySnapshot[]>("list_memory_summary_snapshots", { scope, workspaceId: workspaceId ?? null }),
     restoreSummarySnapshot: (snapshotId: string) =>
       invoke<MemorySummary>("restore_memory_summary_snapshot", { snapshotId }),
+    extract: (req: {
+      workspace_id: string;
+      session_id?: string;
+      messages: { role: string; content: string }[];
+      model: string;
+      ollama_url?: string;
+    }) => invoke<Memory[]>("extract_memories", { req }),
   },
 
   // Streaming: listen to Ollama stream events for a session

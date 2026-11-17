@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Search, Sparkles } from "lucide-react";
 import type { QuickSearchResult } from "../lib/api";
 import { navigateToQuickSearchResult } from "../lib/quickSearchNavigation";
+import { useScopedWorkspace, useScopedChat } from "../lib/workspacePane";
 import {
   buildMetaLine,
   fallbackTitle,
@@ -23,6 +24,8 @@ import {
  */
 export default function DashboardOmnibox() {
   const navigate = useNavigate();
+  const { setActiveView, isSplitPane } = useScopedWorkspace();
+  const { setActiveChatId } = useScopedChat();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [isOpen, setIsOpen] = useState(false);
   // -1 is the "ask a new chat" row; 0..n-1 index into results.
@@ -56,6 +59,10 @@ export default function DashboardOmnibox() {
   function askNewChat() {
     if (!trimmed) { return; }
     setIsOpen(false);
+    if (isSplitPane) {
+      setActiveChatId(null);
+      setActiveView("chat");
+    }
     navigate("/chat", { state: { createNewChat: true, searchQuery: trimmed } });
   }
 

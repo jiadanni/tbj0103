@@ -242,12 +242,14 @@ pub fn recap_textless_projects(
             let has_text = !p.description.trim().is_empty()
                 || !p.prompt_template.trim().is_empty()
                 || !memory.trim().is_empty();
-            let convs = convs_by_project.get(&p.uuid);
-            if has_text || convs.is_none() {
+            if has_text {
                 return p.clone();
             }
+            let Some(convs) = convs_by_project.get(&p.uuid) else {
+                return p.clone();
+            };
             let mut parts: Vec<String> = Vec::new();
-            for c in convs.unwrap().iter().take(40) {
+            for c in convs.iter().take(40) {
                 let name = c.name.trim();
                 let title = if name.is_empty() || name.eq_ignore_ascii_case("untitled") {
                     ""

@@ -25,7 +25,7 @@ import {
   type QuizKind,
   type QuizSummary,
 } from "../lib/api";
-import { useWorkspaceStore } from "../stores/workspaceStore";
+import { useScopedWorkspace } from "../lib/workspacePane";
 import QuizLauncher from "../components/QuizLauncher";
 
 type Screen =
@@ -53,7 +53,7 @@ function scoreToneClass(score: number | null | undefined): string {
 }
 
 export function QuizzesPane({ initialTopicId, initialKind }: Props = {}) {
-  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+  const { activeWorkspaceId } = useScopedWorkspace();
   const [screen, setScreen] = useState<Screen>(() =>
     initialTopicId || initialKind ? { kind: "launch" } : { kind: "list" },
   );

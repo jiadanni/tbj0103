@@ -340,21 +340,27 @@ pub fn sync_session_files_for_hierarchy_change(
     previous_paths: &HashMap<String, SessionFileVariants>,
     passphrase: Option<&str>,
 ) -> Result<(), String> {
-    // Validate the complete batch before writing even its first session.
+    // Validate the complete batch before writing even its first session,
+    // caching the resolved variants so we don't re-query per session below.
+    let mut current_by_session: HashMap<&str, SessionFileVariants> =
+        HashMap::with_capacity(session_ids.len());
     for session_id in session_ids {
         let current = session_file_variants_for_session(conn, chats_dir, session_id);
         validate_session_file_variants(chats_dir, &current, session_id)?;
         if let Some(previous) = previous_paths.get(session_id) {
             validate_session_file_variants(chats_dir, previous, session_id)?;
         }
+        current_by_session.insert(session_id.as_str(), current);
     }
     for session_id in session_ids {
         let writer = session_file_writer_lock(session_id)?;
         let _guard = writer.lock().map_err(|_| "Chat file writer is poisoned")?;
         write_session_file_locked(conn, chats_dir, session_id, passphrase)?;
 
-        let current_paths = session_file_variants_for_session(conn, chats_dir, session_id);
-        if let Some(previous) = previous_paths.get(session_id) {
+        if let (Some(previous), Some(current_paths)) = (
+            previous_paths.get(session_id),
+            current_by_session.get(session_id.as_str()),
+        ) {
             remove_stale_file_if_needed(chats_dir, &previous.plain, &current_paths.plain)?;
             remove_stale_file_if_needed(chats_dir, &previous.encrypted, &current_paths.encrypted)?;
         }
@@ -443,8 +449,11 @@ fn write_session_file_locked(
     validate_session_id(session_id)?;
     let variants = session_file_variants_for_session(conn, chats_dir, session_id);
     validate_session_file_variants(chats_dir, &variants, session_id)?;
-    let encrypted = passphrase.is_some();
-    let target_path = session_file_path_for_session(conn, chats_dir, session_id, encrypted);
+    let target_path = if passphrase.is_some() {
+        variants.encrypted.clone()
+    } else {
+        variants.plain.clone()
+    };
 
     let legacy_plain = session_file_path(chats_dir, session_id, false);
     let legacy_enc = session_file_path(chats_dir, session_id, true);

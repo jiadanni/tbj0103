@@ -4,6 +4,7 @@ import { History as HistoryIcon, ExternalLink } from "lucide-react";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
 import type { ChatSession } from "../../stores/chatStore";
 import { api } from "../../lib/api";
+import { focusWorkspaceForTarget } from "../../lib/workspacePane";
 import { Tooltip } from "../Tooltip";
 import { resolveWorkspaceSelection } from "../workspaceNav/workspaceNavShared";
 
@@ -22,14 +23,21 @@ function formatHistoryTimestamp(value: string) {
 const HISTORY_MENU_WORKSPACE_TIMEOUT_MS = 1500;
 
 async function getRecentSessionsForWorkspace(workspaceId: string, limit: number, includeDescendants: boolean) {
+  let timeoutId: number | undefined;
   const timeoutPromise = new Promise<ChatSession[]>((resolve) => {
-    window.setTimeout(() => resolve([]), HISTORY_MENU_WORKSPACE_TIMEOUT_MS);
+    timeoutId = window.setTimeout(() => resolve([]), HISTORY_MENU_WORKSPACE_TIMEOUT_MS);
   });
 
-  return Promise.race([
-    api.chat.getRecentSessions(workspaceId, limit, { includeDescendants }).catch(() => [] as ChatSession[]),
-    timeoutPromise,
-  ]);
+  try {
+    return await Promise.race([
+      api.chat.getRecentSessions(workspaceId, limit, { includeDescendants }).catch(() => [] as ChatSession[]),
+      timeoutPromise,
+    ]);
+  } finally {
+    if (timeoutId !== undefined) {
+      window.clearTimeout(timeoutId);
+    }
+  }
 }
 
 function mergeRecentSessions(sessions: ChatSession[]) {
@@ -129,6 +137,11 @@ function TitlebarHistoryMenu() {
   }, [open, workspaces]);
 
   function openSession(sessionId: string, sessionWorkspaceId: string) {
+    if (useWorkspaceStore.getState().splitMode && sessionWorkspaceId) {
+      focusWorkspaceForTarget(sessionWorkspaceId, { chatSessionId: sessionId });
+      setOpen(false);
+      return;
+    }
     // Switch workspace first if the session belongs to a different one.
     // Without this, ChatView would detect the session isn't in the current
     // workspace and immediately clear the route.

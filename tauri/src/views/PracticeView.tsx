@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useWorkspaceStore } from "../stores/workspaceStore";
+import { useScopedWorkspace } from "../lib/workspacePane";
 
 const ReviewPane = lazy(() =>
   import("./FlashcardReviewView").then((m) => ({ default: m.ReviewPane })),
@@ -20,7 +20,7 @@ function parseInitialPracticeMode(value: string | null): PracticeMode {
 
 export default function PracticeView() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+  const { activeWorkspaceId } = useScopedWorkspace();
   // The feed spans a workspace and its children, so a parent workspace scrolls
   // everything beneath it rather than only its own directly-attached cards.
   const feedWorkspaceIds = useMemo(

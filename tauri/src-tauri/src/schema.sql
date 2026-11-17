@@ -1334,6 +1334,9 @@ CREATE INDEX IF NOT EXISTS idx_context_snapshots_session ON context_snapshots(se
 CREATE INDEX IF NOT EXISTS idx_quick_search_project_session ON quick_search_documents(folder_id, session_id);
 CREATE INDEX IF NOT EXISTS idx_chat_sessions_active ON chat_sessions(workspace_id, is_pinned, updated_at DESC) WHERE is_deleted = 0;
 CREATE INDEX IF NOT EXISTS idx_sources_unprocessed ON sources(workspace_id) WHERE is_processed = 0;
+CREATE INDEX IF NOT EXISTS idx_learning_cards_source ON learning_cards(source_type, source_id);
+CREATE INDEX IF NOT EXISTS idx_concept_nodes_superseded ON concept_nodes(superseded_by);
+CREATE INDEX IF NOT EXISTS idx_memories_superseded ON memories(superseded_by);
 
 -- Application logs (persistent, queryable log entries)
 CREATE TABLE IF NOT EXISTS app_logs (

@@ -25,8 +25,7 @@ import {
   CalendarPlus,
 } from "lucide-react";
 import { api, type ProjectNote, type NoteTemplate } from "../lib/api";
-import { useWorkspaceStore } from "../stores/workspaceStore";
-import { useBubbleUpFlag } from "../lib/workspacePane";
+import { useBubbleUpFlag, useScopedWorkspace } from "../lib/workspacePane";
 import SmartTextEditor from "../components/SmartTextEditor";
 import { Tooltip } from "../components/Tooltip";
 
@@ -48,7 +47,7 @@ function moodToEmoji(mood: number | undefined): string {
 }
 
 export default function DailyNotesView() {
-  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+  const { activeWorkspaceId } = useScopedWorkspace();
   const includeDescendants = useBubbleUpFlag();
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [selectedDate, setSelectedDate] = useState(new Date());

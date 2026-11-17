@@ -5,6 +5,7 @@
 import React, { useEffect, useLayoutEffect, useState, useRef, useCallback } from "react";
 import { Upload, Globe, Trash2, Cpu, X, Search, ExternalLink, FolderOpen, Folder, ChevronRight, MoreHorizontal, File, FolderPlus, Pencil } from "lucide-react";
 import { api, type Source } from "../lib/api";
+import { isSafeExternalUrl } from "../lib/markdownAst";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { readTextFile } from "@tauri-apps/plugin-fs";
 import { open as openShell } from "@tauri-apps/plugin-shell";
@@ -128,7 +129,7 @@ function ContextMenu({ x, y, source, onClose, onDelete, onProcess, onRename, onM
           <Cpu size={11} /> Process
         </button>
       )}
-      {source.url && (
+      {source.url && isSafeExternalUrl(source.url) && (
         <button
           // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
           onClick={() => { openShell(source.url!); onClose(); }}
@@ -374,7 +375,7 @@ export function SourceBrowserPane() {
   }
 
   async function addWebCapture() {
-    if (!activeWorkspaceId || !newUrl.trim()) { return; }
+    if (!activeWorkspaceId || !isSafeExternalUrl(newUrl.trim())) { return; }
     setSaving(true);
     try {
       const src = await api.source.create({
@@ -546,7 +547,7 @@ export function SourceBrowserPane() {
                     <Cpu size={11} /> {selected.chunk_count ?? 0} chunks
                   </span>
                 )}
-                {selected.url && (
+                {selected.url && isSafeExternalUrl(selected.url) && (
                   <Tooltip content="Open URL">
                     <button
                       // eslint-disable-next-line @typescript-eslint/no-non-null-assertion

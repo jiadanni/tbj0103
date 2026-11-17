@@ -60,6 +60,13 @@ vi.mock("@/lib/api", () => ({
 vi.mock("@/lib/workspacePane", () => ({
   useScopedWorkspace: () => ({
     activeWorkspaceId: "ws-1",
+    isSplitPane: false,
+    setActiveView: vi.fn(),
+  }),
+  useScopedChat: () => ({
+    activeChatId: null,
+    setActiveChatId: vi.fn(),
+    isSplitPane: false,
   }),
   useBubbleUpFlag: () => false,
 }));

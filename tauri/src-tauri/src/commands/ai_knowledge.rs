@@ -3,6 +3,7 @@
 ///
 /// These are thin Tauri command wrappers; the actual analysis, chunking,
 /// and dedup logic lives in `services::knowledge_analysis`.
+use crate::commands::security::{require_auth_for_destructive_ops, AuthState};
 use crate::db::DbState;
 use crate::services::knowledge_analysis::{
     analyze_workspace_chunked_impl, gather_workspace_items, run_semantic_dedup_pass,
@@ -23,16 +24,21 @@ pub async fn check_workspace_analyzable(
     state: State<'_, DbState>,
     workspace_id: String,
 ) -> Result<WorkspaceAnalyzableResult, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let items = gather_workspace_items(&conn, &workspace_id);
-    let total_chars: usize = items.iter().map(|i| i.text.len()).sum();
-    let total_items = items.len();
-    let ready = total_items >= 6 && total_chars >= 1200;
-    Ok(WorkspaceAnalyzableResult {
-        ready,
-        item_count: total_items,
-        char_count: total_chars,
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let items = gather_workspace_items(&conn, &workspace_id);
+        let total_chars: usize = items.iter().map(|i| i.text.len()).sum();
+        let total_items = items.len();
+        let ready = total_items >= 6 && total_chars >= 1200;
+        Ok(WorkspaceAnalyzableResult {
+            ready,
+            item_count: total_items,
+            char_count: total_chars,
+        })
     })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -80,9 +86,11 @@ pub struct DedupWorkspaceRequest {
 
 #[tauri::command]
 pub async fn dedup_workspace_concepts(
+    auth: State<'_, AuthState>,
     state: State<'_, DbState>,
     req: DedupWorkspaceRequest,
 ) -> Result<DedupReport, String> {
+    require_auth_for_destructive_ops(&auth, &state)?;
     let pool = state.0.clone();
 
     let supersede_mode = {

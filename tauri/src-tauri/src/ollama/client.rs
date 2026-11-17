@@ -59,6 +59,12 @@ fn fetch_lock() -> &'static tokio::sync::Mutex<()> {
     FETCH_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
 }
 
+static OLLAMA_REMOTE_ENABLED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_ollama_remote_enabled(enabled: bool) {
+    OLLAMA_REMOTE_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
 // Guards against spawning multiple background capability-enrichment tasks
 // concurrently. Set to true while a background enrichment is in flight and
 // cleared when it finishes.
@@ -402,10 +408,19 @@ impl OllamaClient {
             return Err("Invalid Ollama base URL: missing host".to_string());
         };
 
-        let is_local_host = matches!(host, "localhost" | "127.0.0.1" | "::1");
-        if !is_local_host {
+        let host_lower = host.trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
+        if host_lower == "169.254.169.254"
+            || host_lower.starts_with("169.254.")
+            || host_lower == "0.0.0.0"
+            || host_lower == "metadata.google.internal"
+        {
+            return Err(format!("Blocked Ollama base URL host: {host}"));
+        }
+
+        let is_local_host = matches!(host_lower.as_str(), "localhost" | "127.0.0.1" | "::1");
+        if !is_local_host && !OLLAMA_REMOTE_ENABLED.load(Ordering::Relaxed) {
             return Err(format!(
-                "Invalid Ollama base URL host: {host}. Only localhost, 127.0.0.1, or ::1 are allowed."
+                "Invalid Ollama base URL host: {host}. Only localhost, 127.0.0.1, or ::1 are allowed unless remote Ollama is enabled."
             ));
         }
 
@@ -574,9 +589,9 @@ impl OllamaClient {
             "options": { "num_ctx": num_ctx }
         });
         if let Some(ka) = keep_alive {
-            body.as_object_mut()
-                .unwrap()
-                .insert("keep_alive".to_string(), json!(ka));
+            if let Some(obj) = body.as_object_mut() {
+                obj.insert("keep_alive".to_string(), json!(ka));
+            }
         }
 
         let mut req = self.client.post(&url).json(&body);
@@ -1119,9 +1134,9 @@ impl OllamaClient {
         let started_at = Instant::now();
         let mut body = json!({ "model": model, "input": text });
         if let Some(ka) = keep_alive {
-            body.as_object_mut()
-                .unwrap()
-                .insert("keep_alive".to_string(), json!(ka));
+            if let Some(obj) = body.as_object_mut() {
+                obj.insert("keep_alive".to_string(), json!(ka));
+            }
         }
 
         let response = self

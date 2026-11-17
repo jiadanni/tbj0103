@@ -8,14 +8,24 @@ fn invalid_re() -> &'static Regex {
     INVALID_FILENAME_RE.get_or_init(|| Regex::new(r#"[/\\:*?"<>|]"#).unwrap())
 }
 
-/// Convert a note title to a safe filename (replaces forbidden chars with `_`).
+/// Convert a note title to a safe filename (replaces forbidden chars and path traversal with `_`).
 pub fn title_to_filename(title: &str) -> String {
-    let safe = invalid_re().replace_all(title.trim(), "_").to_string();
+    let safe = invalid_re()
+        .replace_all(title.trim(), "_")
+        .replace("..", "_")
+        .trim_start_matches('.')
+        .trim()
+        .to_string();
     if safe.is_empty() {
         "untitled".to_string()
     } else {
         safe
     }
+}
+
+/// Alias for `title_to_filename` used by Obsidian vault export.
+pub fn sanitize_filename(title: &str) -> String {
+    title_to_filename(title)
 }
 
 /// Format a tag list as a YAML sequence string (`  - tag`).

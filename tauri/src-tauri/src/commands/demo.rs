@@ -44,6 +44,7 @@ const DEMO_NOTE_ROME_LEGATE: &str = "demo-note-rome-legate-duties-000000001";
 pub fn activate_demo_mode(auth: State<AuthState>, state: State<DbState>) -> Result<String, String> {
     require_auth_for_destructive_ops(&auth, &state)?;
     let conn = state.0.get().map_err(|e| e.to_string())?;
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     let now = chrono::Utc::now().to_rfc3339();
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
 
@@ -1060,6 +1061,8 @@ Notable achievements:
         ],
     ).map_err(|e| e.to_string())?;
 
+    tx.commit().map_err(|e| e.to_string())?;
+
     // Return the first workspace ID as the initially active one
     Ok(DEMO_WS_AI.to_string())
 }
@@ -1106,17 +1109,25 @@ pub fn deactivate_demo_mode(auth: State<AuthState>, state: State<DbState>) -> Re
         "DELETE FROM workspaces WHERE id LIKE 'demo-%'",
     ];
 
-    for stmt in demo_cleanup_statements {
-        // Ignore individual errors (e.g. table may not exist in some schema versions)
-        // but log them for diagnostics.
-        if let Err(e) = conn.execute(stmt, rusqlite::params![]) {
-            eprintln!("demo cleanup warning ({}): {}", stmt, e);
+    let cleanup_res = (|| -> Result<(), String> {
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        for stmt in demo_cleanup_statements {
+            // Ignore individual errors (e.g. table may not exist in some schema versions)
+            // but log them for diagnostics.
+            if let Err(e) = tx.execute(stmt, rusqlite::params![]) {
+                eprintln!("demo cleanup warning ({}): {}", stmt, e);
+            }
         }
-    }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    })();
 
-    // Re-enable foreign keys
-    conn.execute_batch("PRAGMA foreign_keys=ON;")
-        .map_err(|e| e.to_string())?;
+    // Always re-enable foreign keys, even if cleanup failed
+    let fk_res = conn
+        .execute_batch("PRAGMA foreign_keys=ON;")
+        .map_err(|e| e.to_string());
+    cleanup_res?;
+    fk_res?;
 
     // Check if there are any workspaces left
     let workspace_count: i64 = conn

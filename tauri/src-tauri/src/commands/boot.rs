@@ -11,11 +11,20 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
+use zeroize::Zeroize;
+
+const MAX_UNLOCK_ATTEMPTS: u32 = 5;
+
+#[derive(Default)]
+struct UnlockAttemptState {
+    failed_attempts: u32,
+    lockout_until: Option<i64>,
+}
 
 pub struct BootState {
     pub app_dir: PathBuf,
     pub db_path: PathBuf,
-    unlock: tokio::sync::Mutex<()>,
+    unlock: tokio::sync::Mutex<UnlockAttemptState>,
 }
 
 impl BootState {
@@ -23,7 +32,7 @@ impl BootState {
         Self {
             app_dir,
             db_path,
-            unlock: tokio::sync::Mutex::new(()),
+            unlock: tokio::sync::Mutex::new(UnlockAttemptState::default()),
         }
     }
 }
@@ -70,17 +79,31 @@ pub async fn boot_check_state(
 #[tauri::command]
 pub async fn boot_unlock(app: AppHandle, pin: String) -> Result<(), String> {
     let boot = app.state::<BootState>();
-    let _unlock = boot.unlock.lock().await;
+    let mut attempt_state = boot.unlock.lock().await;
     if app.try_state::<crate::db::DbState>().is_some() {
         return Err("Database is already open. Use the app authentication flow.".to_string());
     }
+
+    if let Some(until) = attempt_state.lockout_until {
+        let now = chrono::Utc::now().timestamp();
+        if now < until {
+            let remaining = until - now;
+            return Err(format!(
+                "Too many failed attempts. Try again in {} seconds.",
+                remaining
+            ));
+        }
+        attempt_state.failed_attempts = 0;
+        attempt_state.lockout_until = None;
+    }
+
     let (db_path, app_dir) = {
         let boot = app.state::<BootState>();
         (boot.db_path.clone(), boot.app_dir.clone())
     };
 
     // Run the unwrap + any pending encrypt/decrypt on a blocking thread.
-    let (pool, _was_kept_encrypted) = tokio::task::spawn_blocking({
+    let unlock_result = tokio::task::spawn_blocking({
         let db_path = db_path.clone();
         move || -> Result<(crate::db::DbPool, bool), String> {
             let sidecar = crate::services::db_encryption::read_sidecar(&db_path)?;
@@ -106,8 +129,10 @@ pub async fn boot_unlock(app: AppHandle, pin: String) -> Result<(), String> {
             let pool = if keep_encrypted {
                 let mut key = [0u8; 32];
                 key.copy_from_slice(&*dek);
-                crate::db::initialize_database_with_key(&db_path, Some(key))
-                    .map_err(|e| format!("Failed to initialize encrypted database: {e}"))?
+                let init_res = crate::db::initialize_database_with_key(&db_path, Some(key))
+                    .map_err(|e| format!("Failed to initialize encrypted database: {e}"));
+                key.zeroize();
+                init_res?
             } else {
                 crate::db::initialize_database(&db_path)
                     .map_err(|e| format!("Failed to initialize database: {e}"))?
@@ -116,7 +141,29 @@ pub async fn boot_unlock(app: AppHandle, pin: String) -> Result<(), String> {
         }
     })
     .await
-    .map_err(|e| format!("spawn_blocking join error: {e}"))??;
+    .map_err(|e| format!("spawn_blocking join error: {e}"))?;
+
+    let (pool, _was_kept_encrypted) = match unlock_result {
+        Ok(res) => {
+            attempt_state.failed_attempts = 0;
+            attempt_state.lockout_until = None;
+            res
+        }
+        Err(err) => {
+            attempt_state.failed_attempts = attempt_state.failed_attempts.saturating_add(1);
+            if attempt_state.failed_attempts >= MAX_UNLOCK_ATTEMPTS {
+                let rounds_over = (attempt_state.failed_attempts - MAX_UNLOCK_ATTEMPTS).min(10);
+                let lockout_secs: i64 = std::cmp::min(30 * (1i64 << rounds_over), 900);
+                let until = chrono::Utc::now().timestamp() + lockout_secs;
+                attempt_state.lockout_until = Some(until);
+                return Err(format!(
+                    "Too many failed attempts. Try again in {} seconds.",
+                    lockout_secs
+                ));
+            }
+            return Err(err);
+        }
+    };
 
     // Finish the rest of setup with the open pool. complete_db_dependent_setup
     // lives in lib.rs.

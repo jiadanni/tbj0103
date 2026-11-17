@@ -15,6 +15,23 @@ pub struct ChatCryptoState(pub std::sync::Mutex<Option<String>>);
 /// Immutable path to the chats directory (app_data/chats/).
 pub struct ChatsDirState(pub std::path::PathBuf);
 
+fn contains_sensitive_dot_dir(path: &std::path::Path) -> bool {
+    // Credential/key stores only. `.config` / `.local` are deliberately absent:
+    // they are the standard XDG data dirs on Linux and hold legitimate export
+    // sources and destinations.
+    const SENSITIVE_DIRS: &[&str] = &[".ssh", ".gnupg", ".aws", ".kube"];
+    for comp in path.components() {
+        if let std::path::Component::Normal(os) = comp {
+            if let Some(s) = os.to_str() {
+                if SENSITIVE_DIRS.iter().any(|d| s.eq_ignore_ascii_case(d)) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Validates and canonicalizes a user-provided file path.
 /// Resolves symlinks and `..` components to prevent path traversal attacks.
 /// For read operations: the file must exist.
@@ -27,18 +44,39 @@ fn validate_user_path(raw: &str, must_exist: bool) -> Result<std::path::PathBuf,
     if normalized.contains("/../") || normalized.ends_with("/..") || normalized.starts_with("../") {
         return Err("Path traversal is not allowed.".to_string());
     }
+    if !must_exist && contains_sensitive_dot_dir(path) {
+        return Err("Access to sensitive system or configuration directories is not allowed.".to_string());
+    }
 
     if must_exist {
-        // Canonicalize resolves symlinks and `..`
-        std::fs::canonicalize(path).map_err(|e| format!("Invalid path '{}': {}", raw, e))
+        // Canonicalize resolves symlinks and `..`. Reads (import sources) are not
+        // restricted by the credential-dir blocklist — only write targets are.
+        let canon = std::fs::canonicalize(path)
+            .map_err(|e| format!("Invalid path '{}': {}", raw, e))?;
+        Ok(canon)
     } else {
-        // For write targets: canonicalize the parent, then append the filename
+        // For write targets: walk up to the nearest existing ancestor to canonicalize
+        // and verify it is safe BEFORE creating any directories.
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
+                let mut existing_ancestor = parent;
+                while !existing_ancestor.as_os_str().is_empty() && !existing_ancestor.exists() {
+                    existing_ancestor = existing_ancestor.parent().unwrap_or(std::path::Path::new(""));
+                }
+                if !existing_ancestor.as_os_str().is_empty() {
+                    let canon_ancestor = std::fs::canonicalize(existing_ancestor)
+                        .map_err(|e| format!("Invalid ancestor path '{}': {}", raw, e))?;
+                    if contains_sensitive_dot_dir(&canon_ancestor) {
+                        return Err("Access to sensitive system or configuration directories is not allowed.".to_string());
+                    }
+                }
                 std::fs::create_dir_all(parent)
                     .map_err(|e| format!("Cannot create directory for '{}': {}", raw, e))?;
                 let canon_parent = std::fs::canonicalize(parent)
                     .map_err(|e| format!("Invalid parent path '{}': {}", raw, e))?;
+                if contains_sensitive_dot_dir(&canon_parent) {
+                    return Err("Access to sensitive system or configuration directories is not allowed.".to_string());
+                }
                 if let Some(filename) = path.file_name() {
                     Ok(canon_parent.join(filename))
                 } else {
@@ -279,7 +317,7 @@ pub async fn setup_chat_encryption(
     crypto: State<'_, ChatCryptoState>,
     db_state: State<'_, DbState>,
 ) -> Result<usize, String> {
-    require_auth(&auth, &db_state)?;
+    require_auth_for_destructive_ops(&auth, &db_state)?;
     if passphrase.is_empty() {
         return Err("Passphrase must not be empty".to_string());
     }
@@ -329,7 +367,7 @@ pub async fn disable_chat_encryption(
     crypto: State<'_, ChatCryptoState>,
     db_state: State<'_, DbState>,
 ) -> Result<usize, String> {
-    require_auth(&auth, &db_state)?;
+    require_auth_for_destructive_ops(&auth, &db_state)?;
     let chats_dir = chats_dir_state.0.clone();
     let pass = crypto.0.lock().map_err(|e| e.to_string())?.clone();
     let pool = db_state.0.clone();
@@ -367,6 +405,17 @@ pub async fn export_chat_as_json(
     let pool = db_state.0.clone();
     tokio::task::spawn_blocking(move || {
         let dest = validate_user_path(&dest_path, false)?;
+        let is_valid_json_ext = dest
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+        let has_non_dot_stem = dest
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| !s.is_empty() && !s.starts_with('.'));
+        if !is_valid_json_ext || !has_non_dot_stem {
+            return Err("Export destination must be a valid .json file.".to_string());
+        }
         let conn = pool.get().map_err(|e| e.to_string())?;
         chat_file_store::write_session_file(&conn, dest.parent().unwrap_or(&dest), &session_id, None)?;
         // The above writes to parent/<session_id>.json — rename to dest_path
@@ -640,6 +689,8 @@ pub async fn import_lmstudio_folder(
     let mut cloned = 0usize;
     let mut matched_selection = 0usize;
 
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+
     for conv in &conversations {
         let preview_id = lmstudio_preview_id(&folder, &conv.path);
         if !lmstudio_selection_matches(
@@ -659,7 +710,7 @@ pub async fn import_lmstudio_folder(
                         id.clone()
                     } else {
                         let new_workspace_id = uuid::Uuid::new_v4().to_string();
-                        conn.execute(
+                        tx.execute(
                             "INSERT INTO workspaces (id, name, description, prompt_instructions, topic_signature, created_at, updated_at)
                              VALUES (?1, ?2, '', '', '{}', ?3, ?3)",
                             rusqlite::params![new_workspace_id, workspace_name, now],
@@ -675,7 +726,7 @@ pub async fn import_lmstudio_folder(
                         existing_folder_id.clone()
                     } else {
                         let normalized_folder_name = conv.subfolder.trim();
-                        let folder_id = if let Ok(existing_folder_id) = conn.query_row(
+                        let folder_id = if let Ok(existing_folder_id) = tx.query_row(
                             "SELECT id FROM folders WHERE workspace_id = ?1 AND lower(trim(name)) = lower(trim(?2)) LIMIT 1",
                             rusqlite::params![workspace_id, normalized_folder_name],
                             |row| row.get::<_, String>(0),
@@ -683,7 +734,7 @@ pub async fn import_lmstudio_folder(
                             existing_folder_id
                         } else {
                             let id = uuid::Uuid::new_v4().to_string();
-                            conn.execute(
+                            tx.execute(
                                 "INSERT INTO folders (id, workspace_id, name, folder_description, custom_instructions, color, icon, created_at, updated_at)
                                  VALUES (?1, ?2, ?3, '', '', '#007AFF', 'folder', ?4, ?4)",
                                 rusqlite::params![id, workspace_id, conv.subfolder, now],
@@ -695,7 +746,7 @@ pub async fn import_lmstudio_folder(
                     };
 
                     // Find existing imported chat with same title + created_at in same workspace/folder.
-                    let existing_session_id: Option<String> = conn.query_row(
+                    let existing_session_id: Option<String> = tx.query_row(
                         "SELECT id FROM chat_sessions WHERE workspace_id = ?1 AND folder_id = ?2 AND title = ?3 AND created_at = ?4 AND is_imported = 1 LIMIT 1",
                         rusqlite::params![workspace_id, folder_id, data.title, data.created_at],
                         |row| row.get::<_, String>(0),
@@ -706,7 +757,7 @@ pub async fn import_lmstudio_folder(
                             skipped += 1;
                             continue;
                         }
-                        match chat_file_store::reconcile_chat_data(&conn, &data, &existing) {
+                        match chat_file_store::reconcile_chat_data(&tx, &data, &existing) {
                             Ok(chat_file_store::ReconcileOutcome::Identical) => {
                                 skipped += 1;
                                 continue;
@@ -732,7 +783,7 @@ pub async fn import_lmstudio_folder(
                         }
                     }
 
-                    match chat_file_store::import_chat_data(&conn, &data, &workspace_id, &folder_id)
+                    match chat_file_store::import_chat_data(&tx, &data, &workspace_id, &folder_id)
                     {
                         Ok(sid) => session_ids.push(sid),
                         Err(e) => errors.push(format!("{}: {e}", conv.path.display())),
@@ -743,6 +794,8 @@ pub async fn import_lmstudio_folder(
             Err(e) => errors.push(format!("{}: {e}", conv.path.display())),
         }
     }
+
+    tx.commit().map_err(|e| e.to_string())?;
 
     if matched_selection == 0 {
         return Err("No conversations were selected for import.".to_string());
@@ -905,6 +958,8 @@ pub async fn import_multiple_folders(
                 let mut import_errors = Vec::new();
                 let mut skipped = 0usize;
 
+                let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+
                 for conv in &conversations {
                     match std::fs::read(&conv.path) {
                         Ok(bytes) => match chat_file_store::parse_lmstudio_conversation(&bytes) {
@@ -917,7 +972,7 @@ pub async fn import_multiple_folders(
                                     existing_folder_id.clone()
                                 } else {
                                     let normalized_folder_name = conv.subfolder.trim();
-                                    let folder_id = if let Ok(existing_folder_id) = conn.query_row(
+                                    let folder_id = if let Ok(existing_folder_id) = tx.query_row(
                                         "SELECT id FROM folders WHERE workspace_id = ?1 AND lower(trim(name)) = lower(trim(?2)) LIMIT 1",
                                         rusqlite::params![workspace_id, normalized_folder_name],
                                         |row| row.get::<_, String>(0),
@@ -925,7 +980,7 @@ pub async fn import_multiple_folders(
                                         existing_folder_id
                                     } else {
                                         let id = uuid::Uuid::new_v4().to_string();
-                                        if let Err(e) = conn.execute(
+                                        if let Err(e) = tx.execute(
                                             "INSERT INTO folders (id, workspace_id, name, folder_description, custom_instructions, color, icon, created_at, updated_at)
                                              VALUES (?1, ?2, ?3, '', '', '#007AFF', 'folder', ?4, ?4)",
                                             rusqlite::params![id, workspace_id, conv.subfolder, now],
@@ -940,7 +995,7 @@ pub async fn import_multiple_folders(
                                 };
 
                                 // Check for duplicates
-                                let duplicate: bool = conn.query_row(
+                                let duplicate: bool = tx.query_row(
                                     "SELECT 1 FROM chat_sessions WHERE workspace_id = ?1 AND folder_id = ?2 AND title = ?3 AND created_at = ?4 AND is_imported = 1 LIMIT 1",
                                     rusqlite::params![workspace_id, folder_id, data.title, data.created_at],
                                     |_| Ok(true),
@@ -952,7 +1007,7 @@ pub async fn import_multiple_folders(
                                 }
 
                                 match chat_file_store::import_chat_data(
-                                    &conn,
+                                    &tx,
                                     &data,
                                     &workspace_id,
                                     &folder_id,
@@ -970,6 +1025,8 @@ pub async fn import_multiple_folders(
                         Err(e) => import_errors.push(format!("{}: {}", conv.path.display(), e)),
                     }
                 }
+
+                tx.commit().map_err(|e| e.to_string())?;
 
                 // Sync imported sessions to chat files
                 for id in &session_ids {
@@ -1181,6 +1238,8 @@ pub async fn import_gemini_takeout(
     let mut skipped = 0usize;
     let mut errors = Vec::new();
 
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+
     for data in &sessions {
         // Skip if not in selection
         if let Some(ref filter) = id_filter {
@@ -1190,7 +1249,7 @@ pub async fn import_gemini_takeout(
         }
 
         // Duplicate detection: same title + created_at in same workspace & folder
-        let duplicate: bool = conn.query_row(
+        let duplicate: bool = tx.query_row(
             "SELECT 1 FROM chat_sessions WHERE workspace_id = ?1 AND folder_id = ?2 AND title = ?3 AND created_at = ?4 AND is_imported = 1 LIMIT 1",
             rusqlite::params![workspace_id, folder_id, data.title, data.created_at],
             |_| Ok(true),
@@ -1201,11 +1260,13 @@ pub async fn import_gemini_takeout(
             continue;
         }
 
-        match chat_file_store::import_chat_data(&conn, data, &workspace_id, &folder_id) {
+        match chat_file_store::import_chat_data(&tx, data, &workspace_id, &folder_id) {
             Ok(sid) => session_ids.push(sid),
             Err(e) => errors.push(format!("{}: {e}", data.title)),
         }
     }
+
+    tx.commit().map_err(|e| e.to_string())?;
 
     // Write to disk for file-based consistency
     for id in &session_ids {
@@ -1395,6 +1456,67 @@ pub async fn import_chatgpt_folder(
             format!("{:x}", hasher.finalize())
         }
 
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+
+        // Preload existing imported sessions and their content hashes for this workspace
+        // so duplicate detection runs in O(1) per conversation instead of N+1 SQL queries.
+        let mut existing_title_created: std::collections::HashSet<(String, String)> =
+            std::collections::HashSet::new();
+        let mut existing_title_hashes: std::collections::HashSet<(String, String)> =
+            std::collections::HashSet::new();
+        {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT cs.id, cs.title, cs.created_at, m.role, m.content
+                     FROM chat_sessions cs
+                     LEFT JOIN messages m ON m.session_id = cs.id
+                     WHERE cs.workspace_id = ?1 AND cs.is_imported = 1
+                     ORDER BY cs.id, m.created_at ASC",
+                )
+                .map_err(|e| e.to_string())?;
+            let mut rows = stmt
+                .query(rusqlite::params![resolved_workspace_id])
+                .map_err(|e| e.to_string())?;
+
+            let mut current_sid: Option<String> = None;
+            let mut current_title = String::new();
+            let mut current_msgs: Vec<chat_file_store::ChatFileMessage> = Vec::new();
+
+            while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+                let sid: String = row.get(0).map_err(|e| e.to_string())?;
+                let title: String = row.get(1).map_err(|e| e.to_string())?;
+                let created_at: String = row.get(2).map_err(|e| e.to_string())?;
+                let role: Option<String> = row.get(3).map_err(|e| e.to_string())?;
+                let content: Option<String> = row.get(4).map_err(|e| e.to_string())?;
+
+                if current_sid.as_deref() != Some(sid.as_str()) {
+                    if current_sid.is_some() {
+                        let h = compute_chat_content_hash(&current_msgs);
+                        existing_title_hashes.insert((current_title.clone(), h));
+                        current_msgs.clear();
+                    }
+                    existing_title_created.insert((title.clone(), created_at));
+                    current_sid = Some(sid);
+                    current_title = title;
+                }
+                if let (Some(role), Some(content)) = (role, content) {
+                    current_msgs.push(chat_file_store::ChatFileMessage {
+                        id: String::new(),
+                        role,
+                        content,
+                        model: None,
+                        tokens_used: None,
+                        duration_ms: None,
+                        timestamp: String::new(),
+                    });
+                }
+            }
+            if current_sid.is_some() {
+                let h = compute_chat_content_hash(&current_msgs);
+                existing_title_hashes.insert((current_title, h));
+            }
+        }
+
         for conv in all_conversations {
             if let Some(ref filter) = id_filter {
                 if !filter.contains(&conv.id) {
@@ -1404,67 +1526,22 @@ pub async fn import_chatgpt_folder(
 
             match chat_file_store::parse_gpt_conversation(&conv) {
                 Ok(chat_data) => {
-                    // Try duplicate detection title + created_at + workspace
-                    let mut duplicate: bool = conn.query_row(
-                        "SELECT 1 FROM chat_sessions WHERE workspace_id = ?1 AND title = ?2 AND created_at = ?3 AND is_imported = 1 LIMIT 1",
-                        rusqlite::params![resolved_workspace_id, chat_data.title, chat_data.created_at],
-                        |_| Ok(true),
-                    ).unwrap_or(false);
-
-                    // Message content hash fallback
-                    if !duplicate {
-                        let mut stmt = conn.prepare(
-                            "SELECT id FROM chat_sessions WHERE workspace_id = ?1 AND title = ?2 AND is_imported = 1"
-                        ).map_err(|e| e.to_string())?;
-
-                        let candidate_ids = stmt.query_map(
-                            rusqlite::params![resolved_workspace_id, chat_data.title],
-                            |row| row.get::<_, String>(0)
-                        ).map_err(|e| e.to_string())?
-                        .collect::<Result<Vec<_>, _>>()
-                        .map_err(|e| e.to_string())?;
-
-                        let incoming_hash = compute_chat_content_hash(&chat_data.messages);
-
-                        for cid in candidate_ids {
-                            let mut msg_stmt = conn.prepare(
-                                "SELECT role, content FROM messages WHERE session_id = ?1 ORDER BY created_at ASC"
-                            ).map_err(|e| e.to_string())?;
-
-                            let existing_messages = msg_stmt.query_map(
-                                rusqlite::params![cid],
-                                |r| {
-                                    let role: String = r.get(0)?;
-                                    let content: String = r.get(1)?;
-                                    Ok(chat_file_store::ChatFileMessage {
-                                        id: String::new(),
-                                        role,
-                                        content,
-                                        model: None,
-                                        tokens_used: None,
-                                        duration_ms: None,
-                                        timestamp: String::new(),
-                                    })
-                                }
-                            ).map_err(|e| e.to_string())?
-                            .collect::<Result<Vec<_>, _>>()
-                            .map_err(|e| e.to_string())?;
-
-                            let candidate_hash = compute_chat_content_hash(&existing_messages);
-                            if incoming_hash == candidate_hash {
-                                duplicate = true;
-                                break;
-                            }
-                        }
-                    }
+                    let incoming_hash = compute_chat_content_hash(&chat_data.messages);
+                    let duplicate = existing_title_created
+                        .contains(&(chat_data.title.clone(), chat_data.created_at.clone()))
+                        || existing_title_hashes
+                            .contains(&(chat_data.title.clone(), incoming_hash.clone()));
 
                     if duplicate {
                         skipped += 1;
                         continue;
                     }
 
-                    match chat_file_store::import_chat_data(&conn, &chat_data, &resolved_workspace_id, "") {
+                    match chat_file_store::import_chat_data(&tx, &chat_data, &resolved_workspace_id, "") {
                         Ok(sid) => {
+                            existing_title_created
+                                .insert((chat_data.title.clone(), chat_data.created_at.clone()));
+                            existing_title_hashes.insert((chat_data.title.clone(), incoming_hash));
                             session_ids.push(sid);
                         }
                         Err(e) => {
@@ -1477,6 +1554,8 @@ pub async fn import_chatgpt_folder(
                 }
             }
         }
+
+        tx.commit().map_err(|e| e.to_string())?;
 
         // Write to disk for file-based consistency (best-effort)
         for id in &session_ids {
@@ -2222,11 +2301,18 @@ pub async fn cluster_unmatched_claude_chats<R: Runtime>(
             }
 
             if !embeddings.is_empty() {
-                clusters = claude_v2_cluster::cluster_by_embedding(
-                    &conv_previews,
-                    &unmatched,
-                    &embeddings,
-                );
+                let conv_previews_clone = conv_previews.clone();
+                let unmatched_clone = unmatched.clone();
+                let embeddings_clone = embeddings.clone();
+                clusters = tokio::task::spawn_blocking(move || {
+                    claude_v2_cluster::cluster_by_embedding(
+                        &conv_previews_clone,
+                        &unmatched_clone,
+                        &embeddings_clone,
+                    )
+                })
+                .await
+                .map_err(|e| e.to_string())?;
                 strategy = "embedding";
                 embedded = embeddings.len();
                 failed = failures;
@@ -2235,7 +2321,13 @@ pub async fn cluster_unmatched_claude_chats<R: Runtime>(
     }
 
     if strategy == "lexical" {
-        clusters = claude_v2_cluster::cluster_unmatched(&conv_previews, &unmatched);
+        let conv_previews_clone = conv_previews.clone();
+        let unmatched_clone = unmatched.clone();
+        clusters = tokio::task::spawn_blocking(move || {
+            claude_v2_cluster::cluster_unmatched(&conv_previews_clone, &unmatched_clone)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
     }
 
     // Name the proposed groups with one batched LLM call. Degrades, never

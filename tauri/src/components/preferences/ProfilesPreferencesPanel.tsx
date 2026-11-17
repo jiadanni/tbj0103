@@ -11,6 +11,7 @@ import {
   ArrowRightLeft,
   Calendar,
 } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { useProfileStore } from "../../stores/profileStore";
 import type { AppProfile } from "../../lib/api";
 
@@ -26,7 +27,20 @@ export function ProfilesPreferencesPanel() {
     switchProfile,
     renameProfile,
     deleteProfile,
-  } = useProfileStore();
+  } = useProfileStore(
+    useShallow((s) => ({
+      profiles: s.profiles,
+      activeProfileId: s.activeProfileId,
+      activeProfile: s.activeProfile,
+      loading: s.loading,
+      error: s.error,
+      loadProfiles: s.loadProfiles,
+      createProfile: s.createProfile,
+      switchProfile: s.switchProfile,
+      renameProfile: s.renameProfile,
+      deleteProfile: s.deleteProfile,
+    })),
+  );
 
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [newName, setNewName] = useState("");

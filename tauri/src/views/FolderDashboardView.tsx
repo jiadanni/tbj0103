@@ -18,7 +18,7 @@ import {
   type LearningGoal,
   type LearningPathItem,
 } from "../lib/api";
-import { useScopedWorkspace, useBubbleUpFlag } from "../lib/workspacePane";
+import { useScopedWorkspace, useScopedChat, useBubbleUpFlag } from "../lib/workspacePane";
 import DashboardOmnibox from "../components/DashboardOmnibox";
 import { useWorkspaceStore } from "../stores/workspaceStore";
 
@@ -180,7 +180,8 @@ function EmptyStateActionCard({
 
 export default function FolderDashboardView() {
   const navigate = useNavigate();
-  const { activeWorkspaceId } = useScopedWorkspace();
+  const { activeWorkspaceId, setActiveView, isSplitPane } = useScopedWorkspace();
+  const { setActiveChatId } = useScopedChat();
   const includeDescendants = useBubbleUpFlag();
   const workspaces = useWorkspaceStore((state) => state.workspaces);
 
@@ -332,9 +333,21 @@ export default function FolderDashboardView() {
           <div className="bg-[var(--surface-border)]" />
 
           <QuickActionsCard
-            onNewChat={() => navigate("/chat", { state: { createNewChat: true } })}
-            onNewNote={() => navigate("/notes")}
-            onUploadSource={() => navigate("/sources")}
+            onNewChat={() => {
+              if (isSplitPane) {
+                setActiveChatId(null);
+                setActiveView("chat");
+              }
+              navigate("/chat", { state: { createNewChat: true } });
+            }}
+            onNewNote={() => {
+              if (isSplitPane) { setActiveView("notes"); }
+              navigate("/notes");
+            }}
+            onUploadSource={() => {
+              if (isSplitPane) { setActiveView("documents"); }
+              navigate("/sources");
+            }}
             onPractice={() => navigate(summary.review.route.path, summary.review.route.state ? { state: summary.review.route.state } : undefined)}
           />
           <div className="bg-[var(--surface-border)]" />
@@ -358,7 +371,13 @@ export default function FolderDashboardView() {
                   <div key={item.session_id}>
                     {i > 0 && <div className="h-px bg-[var(--surface-border)]" />}
                     <button
-                      onClick={() => navigate(item.route.path, item.route.state ? { state: item.route.state } : undefined)}
+                      onClick={() => {
+                        if (isSplitPane) {
+                          setActiveChatId(item.session_id);
+                          setActiveView("chat");
+                        }
+                        navigate(item.route.path, item.route.state ? { state: item.route.state } : undefined);
+                      }}
                       onMouseEnter={() => setActiveContinueThreadId(item.session_id)}
                       onMouseLeave={() => setActiveContinueThreadId((current) => current === item.session_id ? null : current)}
                       onFocus={() => setActiveContinueThreadId(item.session_id)}
@@ -447,21 +466,33 @@ export default function FolderDashboardView() {
                   title="Start a focused thread"
                   description="Ask a concrete question or paste a real problem so the workspace has something worth building around."
                   actionLabel="Open chat"
-                  onClick={() => navigate("/chat", { state: { createNewChat: true } })}
+                  onClick={() => {
+                    if (isSplitPane) {
+                      setActiveChatId(null);
+                      setActiveView("chat");
+                    }
+                    navigate("/chat", { state: { createNewChat: true } });
+                  }}
                 />
                 <EmptyStateActionCard
                   icon={<FileText size={18} />}
                   title="Add notes or source material"
                   description="Capture a note, import a document, or save a source so the dashboard has actual material to reason about."
                   actionLabel="Open library"
-                  onClick={() => navigate("/notes")}
+                  onClick={() => {
+                    if (isSplitPane) { setActiveView("notes"); }
+                    navigate("/notes");
+                  }}
                 />
                 <EmptyStateActionCard
                   icon={<Sparkles size={18} />}
                   title="Run analysis later"
                   description="Once the workspace has a few notes, sources, or richer chats, run analysis to generate a roadmap that is worth exploring."
                   actionLabel="Open knowledge view"
-                  onClick={() => navigate("/graph")}
+                  onClick={() => {
+                    if (isSplitPane) { setActiveView("graph"); }
+                    navigate("/graph");
+                  }}
                 />
               </div>
             </section>

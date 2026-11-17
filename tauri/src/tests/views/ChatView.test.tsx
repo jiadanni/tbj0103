@@ -251,6 +251,11 @@ vi.mock("@/lib/workspacePane", () => ({
     workspace: null,
   }),
   useBubbleUpFlag: () => true,
+  useScopedTopicSignature: () =>
+    useWorkspaceStore((state) => {
+      const wsId = mockScopedWorkspaceId ?? "ws-1";
+      return state.workspaces.find((w) => w.id === wsId)?.topic_signature ?? state.activeTopicSignature ?? null;
+    }),
   useWorkspacePane: () => mockWorkspacePane,
 }));
 

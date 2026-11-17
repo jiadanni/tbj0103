@@ -613,17 +613,29 @@ fn insert_json_rows(
         .as_array()
         .ok_or_else(|| format!("Backup table '{table_name}' is not an array"))?;
 
+    if rows.is_empty() {
+        return Ok(0);
+    }
+
+    let valid_columns = get_table_columns(conn, table_name)?;
+
     let mut inserted = 0;
     for row in rows {
-        inserted += insert_value_object(conn, table_name, row, on_conflict)?;
+        inserted +=
+            insert_value_object_with_columns(conn, table_name, &valid_columns, row, on_conflict)?;
     }
 
     Ok(inserted)
 }
 
+fn quote_sql_identifier(ident: &str) -> String {
+    format!("\"{}\"", ident.replace('"', "\"\""))
+}
+
 fn get_table_columns(conn: &Connection, table_name: &str) -> Result<Vec<String>, String> {
+    let quoted_table = quote_sql_identifier(table_name);
     let mut stmt = conn
-        .prepare(&format!("PRAGMA table_info({table_name})"))
+        .prepare(&format!("PRAGMA table_info({quoted_table})"))
         .map_err(|e| format!("Failed to inspect table '{table_name}': {e}"))?;
     let columns = stmt
         .query_map([], |row| row.get::<_, String>(1))
@@ -639,6 +651,17 @@ fn insert_value_object(
     row: &serde_json::Value,
     on_conflict: OnConflict,
 ) -> Result<usize, String> {
+    let valid_columns = get_table_columns(conn, table_name)?;
+    insert_value_object_with_columns(conn, table_name, &valid_columns, row, on_conflict)
+}
+
+fn insert_value_object_with_columns(
+    conn: &Connection,
+    table_name: &str,
+    valid_columns: &[String],
+    row: &serde_json::Value,
+    on_conflict: OnConflict,
+) -> Result<usize, String> {
     if table_name == "chat_sessions" {
         validate_backup_session_row(row)?;
     }
@@ -649,8 +672,6 @@ fn insert_value_object(
     if object.is_empty() {
         return Ok(0);
     }
-
-    let valid_columns = get_table_columns(conn, table_name)?;
 
     // Only include keys that correspond to real columns, preventing SQL injection
     // via crafted JSON keys in a backup file.
@@ -664,11 +685,13 @@ fn insert_value_object(
         return Ok(0);
     }
 
+    let quoted_table = quote_sql_identifier(table_name);
+    let quoted_columns: Vec<String> = columns.iter().map(|c| quote_sql_identifier(c)).collect();
     let placeholders = vec!["?"; columns.len()].join(", ");
     let verb = on_conflict.sql();
     let sql = format!(
-        "{verb} INTO {table_name} ({}) VALUES ({placeholders})",
-        columns.join(", "),
+        "{verb} INTO {quoted_table} ({}) VALUES ({placeholders})",
+        quoted_columns.join(", "),
     );
 
     let values: Vec<Value> = columns
@@ -677,8 +700,11 @@ fn insert_value_object(
         .collect::<Result<Vec<_>, _>>()?;
     let params: Vec<&dyn ToSql> = values.iter().map(|value| value as &dyn ToSql).collect();
 
-    let changed = conn
-        .execute(&sql, params_from_iter(params))
+    let mut stmt = conn
+        .prepare_cached(&sql)
+        .map_err(|e| format!("Failed to prepare statement for '{table_name}': {e}"))?;
+    let changed = stmt
+        .execute(params_from_iter(params))
         .map_err(|e| format!("Failed to restore row into '{table_name}': {e}"))?;
 
     Ok(changed)

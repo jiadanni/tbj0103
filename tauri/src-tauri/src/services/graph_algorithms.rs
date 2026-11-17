@@ -284,7 +284,9 @@ pub fn find_shortest_path(
     visited.insert(source_id);
 
     while let Some(path) = queue.pop_front() {
-        let last = *path.last().unwrap();
+        let Some(&last) = path.last() else {
+            continue;
+        };
         if last == target_id {
             return ShortestPathResult {
                 path: path.iter().map(|s| s.to_string()).collect(),

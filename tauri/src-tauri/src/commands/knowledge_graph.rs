@@ -637,7 +637,12 @@ pub fn extract_and_link_concepts(
 }
 
 #[tauri::command]
-pub fn undo_last_analysis(state: State<DbState>, workspace_id: String) -> Result<(), String> {
+pub fn undo_last_analysis(
+    auth: State<AuthState>,
+    state: State<DbState>,
+    workspace_id: String,
+) -> Result<(), String> {
+    require_auth_for_destructive_ops(&auth, &state)?;
     let conn = state.0.get().map_err(|e| e.to_string())?;
     let last_job: Option<(String, String)> = conn.query_row(
         "SELECT id, started_at FROM analyze_jobs WHERE workspace_id = ?1 AND status IN ('completed', 'running') ORDER BY started_at DESC LIMIT 1",
@@ -646,40 +651,50 @@ pub fn undo_last_analysis(state: State<DbState>, workspace_id: String) -> Result
     ).ok();
 
     if let Some((job_id, started_at)) = last_job {
-        conn.execute(
-            "DELETE FROM concept_nodes WHERE last_modified_by_job = ?1 OR (created_at >= ?2 AND last_modified_by_job = ?1)",
-            rusqlite::params![job_id, started_at]
-        ).map_err(|e| e.to_string())?;
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
 
-        conn.execute(
+        tx.execute(
+            "DELETE FROM concept_nodes WHERE last_modified_by_job = ?1 AND created_at >= ?2",
+            rusqlite::params![job_id, started_at],
+        )
+        .map_err(|e| e.to_string())?;
+
+        tx.execute(
             "UPDATE concept_nodes SET superseded_by = NULL, superseded_at = NULL, supersede_reason = NULL, last_modified_by_job = NULL \
              WHERE last_modified_by_job = ?1",
-            rusqlite::params![job_id]
-        ).map_err(|e| e.to_string())?;
-
-        conn.execute(
-            "DELETE FROM concept_links WHERE last_modified_by_job = ?1",
             rusqlite::params![job_id],
         )
         .map_err(|e| e.to_string())?;
 
-        conn.execute(
+        // Only delete links this job created. Pre-existing links the job merely
+        // upgraded keep their row; the analysis overwrote (not incremented) their
+        // strength, so the prior value is not recoverable here — restore a
+        // roadmap snapshot for a full rollback.
+        tx.execute(
+            "DELETE FROM concept_links WHERE last_modified_by_job = ?1 AND created_at >= ?2",
+            rusqlite::params![job_id, started_at],
+        )
+        .map_err(|e| e.to_string())?;
+
+        tx.execute(
             "UPDATE concept_links SET last_modified_by_job = NULL WHERE last_modified_by_job = ?1",
             rusqlite::params![job_id],
         )
         .map_err(|e| e.to_string())?;
 
-        conn.execute(
+        tx.execute(
             "DELETE FROM concept_change_proposals WHERE job_id = ?1",
             rusqlite::params![job_id],
         )
         .map_err(|e| e.to_string())?;
 
-        conn.execute(
+        tx.execute(
             "UPDATE analyze_jobs SET status = 'undone' WHERE id = ?1",
             rusqlite::params![job_id],
         )
         .map_err(|e| e.to_string())?;
+
+        tx.commit().map_err(|e| e.to_string())?;
     }
     Ok(())
 }

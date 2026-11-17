@@ -11,6 +11,16 @@ pub type DbPool = Pool<SqliteConnectionManager>;
 
 pub struct DbState(pub Pool<SqliteConnectionManager>);
 
+pub struct KeyPragmaCustomizer {
+    pragma_sql: zeroize::Zeroizing<String>,
+}
+
+impl std::fmt::Debug for KeyPragmaCustomizer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("[REDACTED]")
+    }
+}
+
 const ALL_MIGRATION_NAMES: &[&str] = &[
     "v1_chat_project_no_fk",
     "v2_ai_models_table",
@@ -100,6 +110,7 @@ const ALL_MIGRATION_NAMES: &[&str] = &[
     "v84_feed_difficulty_and_suspension",
     "v85_concept_self_rank",
     "v86_workspace_ignore_name_in_ai_context",
+    "v87_add_missing_fk_indexes",
 ];
 
 pub fn initialize_database(path: &Path) -> Result<Pool<SqliteConnectionManager>> {
@@ -165,11 +176,19 @@ pub fn initialize_database_with_key(
     // the SQLite lock instead of immediately returning SQLITE_BUSY — without
     // it, two writers racing (e.g. update_settings + the log flusher) can
     // produce silent write failures or surface as long unrelated stalls.
-    let key_for_pool = key;
+    let mut key_for_pool = key;
+    let customizer = key_for_pool.as_ref().map(|k| {
+        let hex = zeroize::Zeroizing::new(k.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        KeyPragmaCustomizer {
+            pragma_sql: zeroize::Zeroizing::new(format!("PRAGMA key = \"x'{}'\";", &*hex)),
+        }
+    });
+    if let Some(ref mut k) = key_for_pool {
+        zeroize::Zeroize::zeroize(k);
+    }
     let manager = SqliteConnectionManager::file(path).with_init(move |c| {
-        if let Some(k) = key_for_pool.as_ref() {
-            let hex: String = k.iter().map(|b| format!("{b:02x}")).collect();
-            c.execute_batch(&format!("PRAGMA key = \"x'{hex}'\";"))?;
+        if let Some(ref cust) = customizer {
+            c.execute_batch(&cust.pragma_sql)?;
         }
         c.execute_batch("PRAGMA foreign_keys=ON;")?;
         c.busy_timeout(std::time::Duration::from_secs(5))?;
@@ -2662,6 +2681,27 @@ fn run_migrations(conn: &Connection) -> Result<()> {
         conn.execute(
             "INSERT INTO _migrations(name) VALUES('v86_workspace_ignore_name_in_ai_context')",
             [],
+        )?;
+    }
+
+    // v87: add missing foreign-key and polymorphic lookup indexes for
+    // concept_links(target_id), learning_cards(source_type, source_id),
+    // chat_sessions(parent_session_id), concept_nodes(superseded_by), and
+    // memories(superseded_by).
+    let applied_v87: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM _migrations WHERE name = 'v87_add_missing_fk_indexes'",
+        [],
+        |row| row.get(0),
+    )?;
+
+    if applied_v87 == 0 {
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_concept_links_target ON concept_links(target_id);
+             CREATE INDEX IF NOT EXISTS idx_learning_cards_source ON learning_cards(source_type, source_id);
+             CREATE INDEX IF NOT EXISTS idx_chat_sessions_parent ON chat_sessions(parent_session_id);
+             CREATE INDEX IF NOT EXISTS idx_concept_nodes_superseded ON concept_nodes(superseded_by);
+             CREATE INDEX IF NOT EXISTS idx_memories_superseded ON memories(superseded_by);
+             INSERT INTO _migrations(name) VALUES('v87_add_missing_fk_indexes');",
         )?;
     }
 

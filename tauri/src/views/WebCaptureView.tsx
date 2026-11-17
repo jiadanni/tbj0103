@@ -6,8 +6,8 @@ import { useEffect, useState } from "react";
 import { Plus, Trash2, Globe, Search, ExternalLink, RefreshCw } from "lucide-react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { api } from "../lib/api";
-import { useWorkspaceStore } from "../stores/workspaceStore";
-import { useBubbleUpFlag } from "../lib/workspacePane";
+import { isSafeExternalUrl } from "../lib/markdownAst";
+import { useBubbleUpFlag, useScopedWorkspace } from "../lib/workspacePane";
 import { Tooltip } from "../components/Tooltip";
 
 interface WebCapture {
@@ -22,7 +22,7 @@ interface WebCapture {
 }
 
 export default function WebCaptureView() {
-  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+  const { activeWorkspaceId } = useScopedWorkspace();
   const includeDescendants = useBubbleUpFlag();
   const [captures, setCaptures] = useState<WebCapture[]>([]);
   const [selected, setSelected] = useState<WebCapture | null>(null);
@@ -47,10 +47,14 @@ export default function WebCaptureView() {
 
   async function addCapture() {
     if (!activeWorkspaceId || !newUrl.trim()) {return;}
+    const url = newUrl.trim();
+    if (!isSafeExternalUrl(url)) {
+      setError("URL must start with http:// or https://");
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
-      const url = newUrl.trim();
       const title = newTitle.trim() || url;
       const capture = await api.webCapture.create(activeWorkspaceId, url, title, "");
       setCaptures((prev) => [capture, ...prev]);
@@ -184,15 +188,21 @@ export default function WebCaptureView() {
             <Globe size={14} className="text-[var(--accent-color)]" />
             <div className="flex-1 min-w-0">
               <div className="text-sm font-medium text-[var(--text-primary)] truncate">{selected.title}</div>
-              <a
-                href={selected.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-[11px] text-[var(--accent-color)] hover:underline truncate flex items-center gap-1"
-              >
-                {selected.url}
-                <ExternalLink size={10} />
-              </a>
+              {isSafeExternalUrl(selected.url) ? (
+                <a
+                  href={selected.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[11px] text-[var(--accent-color)] hover:underline truncate flex items-center gap-1"
+                >
+                  {selected.url}
+                  <ExternalLink size={10} />
+                </a>
+              ) : (
+                <span className="text-[11px] text-[var(--text-muted)] truncate block">
+                  {selected.url}
+                </span>
+              )}
             </div>
             <Tooltip content="Delete" position="top">
               <button

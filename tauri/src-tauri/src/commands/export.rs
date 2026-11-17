@@ -181,8 +181,10 @@ pub fn export_obsidian_vault(
             .join("\n");
         let content =
             format!("---\ntags:\n{tags_yaml}\ntype: {concept_type}\n---\n\n# {name}\n\n{desc}\n");
-        files
-            .push(serde_json::json!({ "path": format!("Concepts/{name}.md"), "content": content }));
+        let safe_name = crate::services::export_engine::sanitize_filename(&name);
+        files.push(
+            serde_json::json!({ "path": format!("Concepts/{safe_name}.md"), "content": content }),
+        );
     }
 
     // Notes (workspace-scoped)
@@ -197,7 +199,10 @@ pub fn export_obsidian_vault(
         .filter_map(Result::ok);
 
     for (title, content) in notes {
-        files.push(serde_json::json!({ "path": format!("Notes/{title}.md"), "content": content }));
+        let safe_title = crate::services::export_engine::sanitize_filename(&title);
+        files.push(
+            serde_json::json!({ "path": format!("Notes/{safe_title}.md"), "content": content }),
+        );
     }
 
     Ok(files)

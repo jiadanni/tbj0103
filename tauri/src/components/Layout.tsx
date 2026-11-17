@@ -80,7 +80,14 @@ export default function Layout() {
   const isDemoMode = useWorkspaceStore((state) => state.isDemoMode);
   const setDemo = useWorkspaceStore((state) => state.setDemo);
   const showStatusBar = useSettingsStore((state) => state.showStatusBar);
-  const splitUnsupportedRoute = ["/preferences"].some((path) => location.pathname.startsWith(path));
+  const splitUnsupportedRoute = [
+    "/preferences",
+    "/history",
+    "/topics",
+    "/practice",
+    "/review-topics",
+    "/learning",
+  ].some((path) => location.pathname === path || location.pathname.startsWith(`${path}/`) || location.pathname.startsWith(`${path}?`));
   const showSplitPaneLayout = splitMode && !splitUnsupportedRoute;
   const showSinglePaneNavigation = !showSplitPaneLayout;
   const showSectionSidebar = showSinglePaneNavigation && sectionNavigation === "sidebar";

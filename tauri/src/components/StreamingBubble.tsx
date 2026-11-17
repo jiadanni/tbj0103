@@ -1,10 +1,29 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, type AnchorHTMLAttributes } from "react";
+import { open } from "@tauri-apps/plugin-shell";
 import { useChatStore } from "../stores/chatStore";
 import { useSettingsStore } from "../stores/settingsStore";
-import ReactMarkdown from "react-markdown";
+import { isSafeExternalUrl } from "../lib/markdownAst";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
+
+const STREAMING_MARKDOWN_COMPONENTS: Components = {
+  a: ({ href, children, ...props }: AnchorHTMLAttributes<HTMLAnchorElement>) => (
+    <a
+      {...props}
+      href={isSafeExternalUrl(href) ? href : undefined}
+      onClick={(e) => {
+        e.preventDefault();
+        if (href && isSafeExternalUrl(href)) {
+          void open(href);
+        }
+      }}
+    >
+      {children}
+    </a>
+  ),
+};
 
 export function StreamingBubble({
   activeChatId,
@@ -66,7 +85,14 @@ export function StreamingBubble({
           </span>
         ) : (
           <div className="prose prose-sm prose-invert max-w-none">
-            <ReactMarkdown skipHtml remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]}>{content}</ReactMarkdown>
+            <ReactMarkdown
+              skipHtml
+              remarkPlugins={[remarkGfm, remarkMath]}
+              rehypePlugins={[rehypeKatex]}
+              components={STREAMING_MARKDOWN_COMPONENTS}
+            >
+              {content}
+            </ReactMarkdown>
           </div>
         )}
       </div>

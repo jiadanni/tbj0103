@@ -1,3 +1,4 @@
+use crate::commands::security::{require_auth_for_destructive_ops, AuthState};
 use crate::db::DbState;
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -120,7 +121,12 @@ pub fn get_log_sources(state: State<DbState>) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-pub fn clear_logs(state: State<DbState>, before: Option<String>) -> Result<u64, String> {
+pub fn clear_logs(
+    auth: State<AuthState>,
+    state: State<DbState>,
+    before: Option<String>,
+) -> Result<u64, String> {
+    require_auth_for_destructive_ops(&auth, &state)?;
     let conn = state.0.get().map_err(|e| e.to_string())?;
     let deleted = if let Some(ref before) = before {
         conn.execute(
