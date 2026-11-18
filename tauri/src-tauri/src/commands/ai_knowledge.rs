@@ -183,22 +183,26 @@ pub async fn analyze_descendants(
     use crate::commands::ollama::BackgroundInferenceCancel;
 
     // Get direct child workspaces
-    let children: Vec<(String, String)> = {
-        let conn = state.0.get().map_err(|e| e.to_string())?;
+    let pool = state.0.clone();
+    let parent_ws_id = req.workspace_id.clone();
+    let children: Vec<(String, String)> = tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
                 "SELECT id, name FROM workspaces WHERE parent_workspace_id = ?1 ORDER BY order_index, name",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map(rusqlite::params![req.workspace_id], |row| {
+            .query_map(rusqlite::params![parent_ws_id], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
-        rows
-    };
+        Ok::<_, String>(rows)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
 
     if children.is_empty() {
         return Err("No child workspaces found to analyze.".to_string());

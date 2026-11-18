@@ -98,156 +98,185 @@ pub async fn create_source(
     Ok(src)
 }
 
-#[tauri::command(async)]
-pub fn list_sources(
-    state: State<DbState>,
+#[tauri::command]
+pub async fn list_sources(
+    state: State<'_, DbState>,
     workspace_id: String,
     source_type: Option<String>,
     include_descendants: Option<bool>,
 ) -> Result<Vec<Source>, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let (cte, ws_cond) = workspace_filter_sql(include_descendants.unwrap_or(false));
-    let (sql, params): (String, Vec<Box<dyn rusqlite::types::ToSql>>) = if let Some(ref st) =
-        source_type
-    {
-        (
-            format!(
-                "{cte}SELECT s.id, s.workspace_id, s.source_type, s.title, s.filename, s.file_type, s.file_size, s.url, s.content, s.summary, s.favicon_data, s.is_processed, s.folder, s.token_count,
-                    COALESCE(sc.chunk_count, 0), s.created_at, s.updated_at
-             FROM sources s
-             LEFT JOIN (SELECT source_id, COUNT(*) as chunk_count FROM source_chunks GROUP BY source_id) sc ON s.id = sc.source_id
-             WHERE s.workspace_id {ws_cond} AND s.source_type = ?2 ORDER BY s.created_at DESC"
-            ),
-            vec![Box::new(workspace_id) as Box<dyn rusqlite::types::ToSql>, Box::new(st.clone())],
-        )
-    } else {
-        (
-            format!(
-                "{cte}SELECT s.id, s.workspace_id, s.source_type, s.title, s.filename, s.file_type, s.file_size, s.url, s.content, s.summary, s.favicon_data, s.is_processed, s.folder, s.token_count,
-                    COALESCE(sc.chunk_count, 0), s.created_at, s.updated_at
-             FROM sources s
-             LEFT JOIN (SELECT source_id, COUNT(*) as chunk_count FROM source_chunks GROUP BY source_id) sc ON s.id = sc.source_id
-             WHERE s.workspace_id {ws_cond} ORDER BY s.created_at DESC"
-            ),
-            vec![Box::new(workspace_id) as Box<dyn rusqlite::types::ToSql>],
-        )
-    };
-    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-    let params_refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
-    let items = stmt
-        .query_map(params_refs.as_slice(), row_to_source)
-        .map_err(|e| e.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    Ok(items)
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let (cte, ws_cond) = workspace_filter_sql(include_descendants.unwrap_or(false));
+        let (sql, params): (String, Vec<Box<dyn rusqlite::types::ToSql>>) = if let Some(ref st) =
+            source_type
+        {
+            (
+                format!(
+                    "{cte}SELECT s.id, s.workspace_id, s.source_type, s.title, s.filename, s.file_type, s.file_size, s.url, s.content, s.summary, s.favicon_data, s.is_processed, s.folder, s.token_count,
+                        COALESCE(sc.chunk_count, 0), s.created_at, s.updated_at
+                 FROM sources s
+                 LEFT JOIN (SELECT source_id, COUNT(*) as chunk_count FROM source_chunks GROUP BY source_id) sc ON s.id = sc.source_id
+                 WHERE s.workspace_id {ws_cond} AND s.source_type = ?2 ORDER BY s.created_at DESC"
+                ),
+                vec![Box::new(workspace_id) as Box<dyn rusqlite::types::ToSql>, Box::new(st.clone())],
+            )
+        } else {
+            (
+                format!(
+                    "{cte}SELECT s.id, s.workspace_id, s.source_type, s.title, s.filename, s.file_type, s.file_size, s.url, s.content, s.summary, s.favicon_data, s.is_processed, s.folder, s.token_count,
+                        COALESCE(sc.chunk_count, 0), s.created_at, s.updated_at
+                 FROM sources s
+                 LEFT JOIN (SELECT source_id, COUNT(*) as chunk_count FROM source_chunks GROUP BY source_id) sc ON s.id = sc.source_id
+                 WHERE s.workspace_id {ws_cond} ORDER BY s.created_at DESC"
+                ),
+                vec![Box::new(workspace_id) as Box<dyn rusqlite::types::ToSql>],
+            )
+        };
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let params_refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+        let items = stmt
+            .query_map(params_refs.as_slice(), row_to_source)
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(items)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn get_source(state: State<DbState>, id: String) -> Result<Option<Source>, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let result = conn.query_row(
-        "SELECT s.id, s.workspace_id, s.source_type, s.title, s.filename, s.file_type, s.file_size, s.url, s.content, s.summary, s.favicon_data, s.is_processed,
-                s.folder, s.token_count, COALESCE(sc.chunk_count, 0), s.created_at, s.updated_at
-         FROM sources s
-         LEFT JOIN (SELECT source_id, COUNT(*) as chunk_count FROM source_chunks WHERE source_id = ?1) sc ON s.id = sc.source_id
-         WHERE s.id = ?1",
-        rusqlite::params![id],
-        row_to_source,
-    );
-    match result {
-        Ok(s) => Ok(Some(s)),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-        Err(e) => Err(e.to_string()),
-    }
+#[tauri::command]
+pub async fn get_source(state: State<'_, DbState>, id: String) -> Result<Option<Source>, String> {
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let result = conn.query_row(
+            "SELECT s.id, s.workspace_id, s.source_type, s.title, s.filename, s.file_type, s.file_size, s.url, s.content, s.summary, s.favicon_data, s.is_processed,
+                    s.folder, s.token_count, COALESCE(sc.chunk_count, 0), s.created_at, s.updated_at
+             FROM sources s
+             LEFT JOIN (SELECT source_id, COUNT(*) as chunk_count FROM source_chunks WHERE source_id = ?1) sc ON s.id = sc.source_id
+             WHERE s.id = ?1",
+            rusqlite::params![id],
+            row_to_source,
+        );
+        match result {
+            Ok(s) => Ok(Some(s)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn update_source(
-    state: State<DbState>,
+#[tauri::command]
+pub async fn update_source(
+    state: State<'_, DbState>,
     id: String,
     title: Option<String>,
     summary: Option<String>,
     is_processed: Option<bool>,
     folder: Option<String>,
 ) -> Result<(), String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let now = chrono::Utc::now().to_rfc3339();
-    conn.execute(
-        "UPDATE sources SET
-            title = COALESCE(?1, title),
-            summary = COALESCE(?2, summary),
-            is_processed = COALESCE(?3, is_processed),
-            folder = COALESCE(?4, folder),
-            updated_at = ?5
-         WHERE id = ?6",
-        rusqlite::params![
-            title,
-            summary,
-            is_processed.map(|v| v as i32),
-            folder,
-            now,
-            id
-        ],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute(
+            "UPDATE sources SET
+                title = COALESCE(?1, title),
+                summary = COALESCE(?2, summary),
+                is_processed = COALESCE(?3, is_processed),
+                folder = COALESCE(?4, folder),
+                updated_at = ?5
+             WHERE id = ?6",
+            rusqlite::params![
+                title,
+                summary,
+                is_processed.map(|v| v as i32),
+                folder,
+                now,
+                id
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn delete_source(auth: State<AuthState>, state: State<DbState>, id: String) -> Result<(), String> {
+#[tauri::command]
+pub async fn delete_source(
+    auth: State<'_, AuthState>,
+    state: State<'_, DbState>,
+    id: String,
+) -> Result<(), String> {
     require_auth_for_destructive_ops(&auth, &state)?;
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    conn.execute("DELETE FROM sources WHERE id = ?1", rusqlite::params![id])
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM sources WHERE id = ?1", rusqlite::params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Chunk source content and mark as processed.
-#[tauri::command(async)]
-pub fn process_source(state: State<DbState>, id: String) -> Result<i64, String> {
-    let mut conn = state.0.get().map_err(|e| e.to_string())?;
-    let content: String = conn
-        .query_row(
-            "SELECT content FROM sources WHERE id = ?1",
+#[tauri::command]
+pub async fn process_source(state: State<'_, DbState>, id: String) -> Result<i64, String> {
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut conn = pool.get().map_err(|e| e.to_string())?;
+        let content: String = conn
+            .query_row(
+                "SELECT content FROM sources WHERE id = ?1",
+                rusqlite::params![id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+
+        let chunks = chunk_text(&content, 512, 50);
+        let chunk_count = chunks.len() as i64;
+        let now = chrono::Utc::now().to_rfc3339();
+
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+
+        tx.execute(
+            "DELETE FROM source_chunks WHERE source_id = ?1",
             rusqlite::params![id],
-            |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
 
-    let chunks = chunk_text(&content, 512, 50);
-    let chunk_count = chunks.len() as i64;
-    let now = chrono::Utc::now().to_rfc3339();
-
-    let tx = conn.transaction().map_err(|e| e.to_string())?;
-
-    tx.execute(
-        "DELETE FROM source_chunks WHERE source_id = ?1",
-        rusqlite::params![id],
-    )
-    .map_err(|e| e.to_string())?;
-
-    {
-        let mut stmt = tx.prepare(
-            "INSERT INTO source_chunks (id, source_id, content, chunk_index, created_at) VALUES (?1, ?2, ?3, ?4, ?5)"
-        ).map_err(|e| e.to_string())?;
-
-        for (i, chunk) in chunks.iter().enumerate() {
-            let chunk_id = uuid::Uuid::new_v4().to_string();
-            stmt.execute(
-                rusqlite::params![chunk_id, id, chunk, i as i64, now],
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO source_chunks (id, source_id, content, chunk_index, created_at) VALUES (?1, ?2, ?3, ?4, ?5)"
             ).map_err(|e| e.to_string())?;
+
+            for (i, chunk) in chunks.iter().enumerate() {
+                let chunk_id = uuid::Uuid::new_v4().to_string();
+                stmt.execute(
+                    rusqlite::params![chunk_id, id, chunk, i as i64, now],
+                ).map_err(|e| e.to_string())?;
+            }
         }
-    }
 
-    tx.execute(
-        "UPDATE sources SET is_processed = 1, updated_at = ?1 WHERE id = ?2",
-        rusqlite::params![now, id],
-    )
-    .map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE sources SET is_processed = 1, updated_at = ?1 WHERE id = ?2",
+            rusqlite::params![now, id],
+        )
+        .map_err(|e| e.to_string())?;
 
-    tx.commit().map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
 
-    Ok(chunk_count)
+        Ok(chunk_count)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn chunk_text(text: &str, chunk_words: usize, overlap_words: usize) -> Vec<String> {

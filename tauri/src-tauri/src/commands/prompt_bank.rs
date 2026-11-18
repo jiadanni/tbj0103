@@ -42,25 +42,45 @@ pub async fn dismiss_workspace_prompt_suggestion(
     workspace_id: String,
     prompt: String,
 ) -> Result<(), String> {
-    prompt_bank::dismiss_prompt(&state, &workspace_id, &prompt)
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let db = DbState(pool);
+        prompt_bank::dismiss_prompt(&db, &workspace_id, &prompt)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn get_workspace_prompt_bank_status(
+#[tauri::command]
+pub async fn get_workspace_prompt_bank_status(
     state: State<'_, DbState>,
     workspace_id: String,
 ) -> Result<PromptBankStatus, String> {
-    prompt_bank::get_status(&state, &workspace_id)
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let db = DbState(pool);
+        prompt_bank::get_status(&db, &workspace_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn start_workspace_prompt_bank_job(
+#[tauri::command]
+pub async fn start_workspace_prompt_bank_job(
     app: AppHandle,
     state: State<'_, DbState>,
     workspace_id: String,
     target_count: Option<i64>,
 ) -> Result<PromptBankJob, String> {
-    let job = prompt_bank::create_job(&state, &workspace_id, target_count.unwrap_or(120))?;
+    let pool = state.0.clone();
+    let ws_id = workspace_id.clone();
+    let target = target_count.unwrap_or(120);
+    let job = tokio::task::spawn_blocking(move || {
+        let db = DbState(pool);
+        prompt_bank::create_job(&db, &ws_id, target)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     if job.status == "running" {
         // Already running (someone else picked it up). Emit "processing" so
         // the status bar reflects the live state immediately.

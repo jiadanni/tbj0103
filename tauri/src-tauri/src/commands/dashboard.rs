@@ -97,60 +97,75 @@ fn parse_layout(raw: &str) -> Option<DashboardLayout> {
         })
 }
 
-#[tauri::command(async)]
-pub fn get_dashboard_layout(
-    state: State<DbState>,
+#[tauri::command]
+pub async fn get_dashboard_layout(
+    state: State<'_, DbState>,
     workspace_id: String,
 ) -> Result<DashboardLayout, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    if let Some(raw) = get_setting(&conn, &workspace_layout_key(&workspace_id)) {
-        if let Some(layout) = parse_layout(&raw) {
-            return Ok(layout);
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        if let Some(raw) = get_setting(&conn, &workspace_layout_key(&workspace_id)) {
+            if let Some(layout) = parse_layout(&raw) {
+                return Ok(layout);
+            }
         }
-    }
-    if let Some(raw) = get_setting(&conn, DEFAULT_LAYOUT_KEY) {
-        if let Some(layout) = parse_layout(&raw) {
-            return Ok(layout);
+        if let Some(raw) = get_setting(&conn, DEFAULT_LAYOUT_KEY) {
+            if let Some(layout) = parse_layout(&raw) {
+                return Ok(layout);
+            }
         }
-    }
-    Ok(default_layout())
+        Ok(default_layout())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn set_dashboard_layout(
-    state: State<DbState>,
+#[tauri::command]
+pub async fn set_dashboard_layout(
+    state: State<'_, DbState>,
     workspace_id: String,
     layout: DashboardLayout,
 ) -> Result<(), String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let value = serde_json::to_string(&layout).map_err(|e| e.to_string())?;
-    conn.execute(
-        "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
-        params![workspace_layout_key(&workspace_id), value],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let value = serde_json::to_string(&layout).map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+            params![workspace_layout_key(&workspace_id), value],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn reset_dashboard_layout(
-    auth: State<AuthState>,
-    state: State<DbState>,
+#[tauri::command]
+pub async fn reset_dashboard_layout(
+    auth: State<'_, AuthState>,
+    state: State<'_, DbState>,
     workspace_id: String,
 ) -> Result<DashboardLayout, String> {
     require_auth_for_destructive_ops(&auth, &state)?;
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    conn.execute(
-        "DELETE FROM settings WHERE key = ?1",
-        params![workspace_layout_key(&workspace_id)],
-    )
-    .map_err(|e| e.to_string())?;
-    if let Some(raw) = get_setting(&conn, DEFAULT_LAYOUT_KEY) {
-        if let Some(layout) = parse_layout(&raw) {
-            return Ok(layout);
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM settings WHERE key = ?1",
+            params![workspace_layout_key(&workspace_id)],
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some(raw) = get_setting(&conn, DEFAULT_LAYOUT_KEY) {
+            if let Some(layout) = parse_layout(&raw) {
+                return Ok(layout);
+            }
         }
-    }
-    Ok(default_layout())
+        Ok(default_layout())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn route(path: impl Into<String>, state: Option<serde_json::Value>) -> DashboardRoute {
@@ -236,14 +251,20 @@ fn snippet(raw: String, max_chars: usize) -> String {
     }
 }
 
-#[tauri::command(async)]
-pub fn get_dashboard_summary(
-    state: State<DbState>,
+#[tauri::command]
+pub async fn get_dashboard_summary(
+    state: State<'_, DbState>,
     workspace_id: String,
     include_descendants: Option<bool>,
 ) -> Result<DashboardSummary, String> {
+    let pool = state.0.clone();
     let started = std::time::Instant::now();
-    let result = get_dashboard_summary_inner(state, workspace_id, include_descendants);
+    let result = tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        get_dashboard_summary_inner(&conn, workspace_id, include_descendants)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     let ms = started.elapsed().as_millis();
     if ms >= 16 {
         logging::log_debug("perf", format!("get_dashboard_summary {}ms", ms));
@@ -253,11 +274,10 @@ pub fn get_dashboard_summary(
 
 #[allow(clippy::type_complexity)]
 fn get_dashboard_summary_inner(
-    state: State<DbState>,
+    conn: &rusqlite::Connection,
     workspace_id: String,
     include_descendants: Option<bool>,
 ) -> Result<DashboardSummary, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
     let (cte, ws_cond) = workspace_filter_sql(include_descendants.unwrap_or(false));
 
     let workspace_name: String = conn
@@ -446,60 +466,65 @@ fn get_dashboard_summary_inner(
     })
 }
 
-#[tauri::command(async)]
-pub fn get_review_topics(
-    state: State<DbState>,
+#[tauri::command]
+pub async fn get_review_topics(
+    state: State<'_, DbState>,
     workspace_id: String,
     include_descendants: Option<bool>,
 ) -> Result<Vec<ReviewTopic>, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let (cte, ws_cond) = workspace_filter_sql(include_descendants.unwrap_or(false));
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let (cte, ws_cond) = workspace_filter_sql(include_descendants.unwrap_or(false));
 
-    // After the AI-scored review surface was removed, "due for review" is
-    // simply: a topic has at least one flashcard due today.
-    let sql = format!(
-        "{cte}SELECT
-            cn.id,
-            cn.name,
-            CAST((julianday('now') - julianday(cn.updated_at)) AS INTEGER) AS days_since_seen
-         FROM concept_nodes cn
-         WHERE cn.workspace_id {ws_cond}
-           AND EXISTS (
-             SELECT 1
-             FROM learning_cards lc
-             WHERE lc.workspace_id = cn.workspace_id
-               AND lower(lc.topic_id) = lower(cn.id)
-               AND lc.next_review_date <= date('now')
-           )
-         ORDER BY cn.updated_at ASC, cn.name ASC"
-    );
+        // After the AI-scored review surface was removed, "due for review" is
+        // simply: a topic has at least one flashcard due today.
+        let sql = format!(
+            "{cte}SELECT
+                cn.id,
+                cn.name,
+                CAST((julianday('now') - julianday(cn.updated_at)) AS INTEGER) AS days_since_seen
+             FROM concept_nodes cn
+             WHERE cn.workspace_id {ws_cond}
+               AND EXISTS (
+                 SELECT 1
+                 FROM learning_cards lc
+                 WHERE lc.workspace_id = cn.workspace_id
+                   AND lower(lc.topic_id) = lower(cn.id)
+                   AND lc.next_review_date <= date('now')
+               )
+             ORDER BY cn.updated_at ASC, cn.name ASC"
+        );
 
-    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map(params![&workspace_id], |row| {
-            let concept_id: String = row.get(0)?;
-            let name: String = row.get(1)?;
-            let days_since_seen: i64 = row.get(2)?;
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![&workspace_id], |row| {
+                let concept_id: String = row.get(0)?;
+                let name: String = row.get(1)?;
+                let days_since_seen: i64 = row.get(2)?;
 
-            let detail = if days_since_seen <= 1 {
-                "flashcards due today".to_string()
-            } else {
-                format!("flashcards due, last seen {days_since_seen}d ago")
-            };
+                let detail = if days_since_seen <= 1 {
+                    "flashcards due today".to_string()
+                } else {
+                    format!("flashcards due, last seen {days_since_seen}d ago")
+                };
 
-            Ok(ReviewTopic {
-                concept_id,
-                name,
-                reason_kind: "stale".to_string(),
-                detail,
-                priority: 2,
+                Ok(ReviewTopic {
+                    concept_id,
+                    name,
+                    reason_kind: "stale".to_string(),
+                    detail,
+                    priority: 2,
+                })
             })
-        })
-        .map_err(|e| e.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
 
-    Ok(rows)
+        Ok(rows)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

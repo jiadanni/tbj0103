@@ -23,28 +23,33 @@ pub struct GitSyncStatus {
     pub is_main_role: bool,
 }
 
-#[tauri::command(async)]
-pub fn get_git_sync_status(state: State<DbState>) -> Result<GitSyncStatus, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    
-    let device_id = get_setting(&conn, "git_sync_device_id").unwrap_or_default();
-    let device_branch = if device_id.is_empty() {
-        String::new()
-    } else {
-        format!("device/{}", device_id)
-    };
+#[tauri::command]
+pub async fn get_git_sync_status(state: State<'_, DbState>) -> Result<GitSyncStatus, String> {
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
 
-    Ok(GitSyncStatus {
-        enabled: get_setting(&conn, "git_sync_enabled").as_deref() == Some("true"),
-        remote_url: get_setting(&conn, "git_sync_remote_url").unwrap_or_default(),
-        last_synced_at: get_setting(&conn, "git_sync_last_synced_at").unwrap_or_default(),
-        last_error: get_setting(&conn, "git_sync_last_error").unwrap_or_default(),
-        device_id,
-        device_label: get_setting(&conn, "git_sync_device_label").unwrap_or_default(),
-        device_branch,
-        main_branch: get_setting(&conn, "git_sync_main_branch").unwrap_or_default(),
-        is_main_role: get_setting(&conn, "git_sync_is_main_role").as_deref() == Some("true"),
+        let device_id = get_setting(&conn, "git_sync_device_id").unwrap_or_default();
+        let device_branch = if device_id.is_empty() {
+            String::new()
+        } else {
+            format!("device/{}", device_id)
+        };
+
+        Ok(GitSyncStatus {
+            enabled: get_setting(&conn, "git_sync_enabled").as_deref() == Some("true"),
+            remote_url: get_setting(&conn, "git_sync_remote_url").unwrap_or_default(),
+            last_synced_at: get_setting(&conn, "git_sync_last_synced_at").unwrap_or_default(),
+            last_error: get_setting(&conn, "git_sync_last_error").unwrap_or_default(),
+            device_id,
+            device_label: get_setting(&conn, "git_sync_device_label").unwrap_or_default(),
+            device_branch,
+            main_branch: get_setting(&conn, "git_sync_main_branch").unwrap_or_default(),
+            is_main_role: get_setting(&conn, "git_sync_is_main_role").as_deref() == Some("true"),
+        })
     })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -153,34 +158,44 @@ pub async fn trigger_git_sync(
     }
 
     // Call get_git_sync_status to return full new status
-    get_git_sync_status(state)
+    get_git_sync_status(state).await
 }
 
-#[tauri::command(async)]
-pub fn set_git_sync_device_label(
-    state: State<DbState>,
+#[tauri::command]
+pub async fn set_git_sync_device_label(
+    state: State<'_, DbState>,
     label: String,
 ) -> Result<(), String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    conn.execute(
-        "INSERT OR REPLACE INTO settings (key, value) VALUES ('git_sync_device_label', ?1)",
-        [&label],
-    ).map_err(|e| e.to_string())?;
-    Ok(())
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('git_sync_device_label', ?1)",
+            [&label],
+        ).map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn set_git_sync_main_role(
-    auth: State<AuthState>,
-    state: State<DbState>,
+#[tauri::command]
+pub async fn set_git_sync_main_role(
+    auth: State<'_, AuthState>,
+    state: State<'_, DbState>,
 ) -> Result<(), String> {
     require_auth_for_destructive_ops(&auth, &state)?;
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    conn.execute(
-        "INSERT OR REPLACE INTO settings (key, value) VALUES ('git_sync_is_main_role', 'true')",
-        [],
-    ).map_err(|e| e.to_string())?;
-    Ok(())
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('git_sync_is_main_role', 'true')",
+            [],
+        ).map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -194,28 +209,33 @@ pub async fn list_git_sync_devices(
     }).await.map_err(|e| e.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn list_pending_promotions(
-    state: State<DbState>,
+#[tauri::command]
+pub async fn list_pending_promotions(
+    state: State<'_, DbState>,
 ) -> Result<Vec<serde_json::Value>, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let map = git_sync::load_chat_commit_map(&conn)?;
-    let pending: Vec<serde_json::Value> = map.iter()
-        .filter(|(_, record)| {
-            record.last_known_main_commit.is_some()
-                && record.last_known_main_commit.as_deref() != Some(&record.last_known_device_commit)
-        })
-        .map(|(path, _)| {
-            serde_json::json!({
-                "chat_relpath": path,
-                "session_id": path.split('/').next_back()
-                    .and_then(|f| f.strip_suffix(".json.enc").or_else(|| f.strip_suffix(".json")))
-                    .unwrap_or(""),
-                "title": path,
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let map = git_sync::load_chat_commit_map(&conn)?;
+        let pending: Vec<serde_json::Value> = map.iter()
+            .filter(|(_, record)| {
+                record.last_known_main_commit.is_some()
+                    && record.last_known_main_commit.as_deref() != Some(&record.last_known_device_commit)
             })
-        })
-        .collect();
-    Ok(pending)
+            .map(|(path, _)| {
+                serde_json::json!({
+                    "chat_relpath": path,
+                    "session_id": path.split('/').next_back()
+                        .and_then(|f| f.strip_suffix(".json.enc").or_else(|| f.strip_suffix(".json")))
+                        .unwrap_or(""),
+                    "title": path,
+                })
+            })
+            .collect();
+        Ok(pending)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

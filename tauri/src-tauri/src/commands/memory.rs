@@ -79,8 +79,9 @@ pub async fn create_memory(
     state: State<'_, DbState>,
     req: CreateMemoryRequest,
 ) -> Result<Memory, String> {
-    let memory = {
-        let conn = state.0.get().map_err(|e| e.to_string())?;
+    let pool = state.0.clone();
+    let memory = tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
         let id = uuid::Uuid::new_v4().to_string();
         let memory_type = req.memory_type.unwrap_or_else(|| "fact".to_string());
         let scope = req.scope.unwrap_or_else(|| "workspace".to_string());
@@ -99,7 +100,7 @@ pub async fn create_memory(
             rusqlite::params![id, workspace_id, req.content, memory_type, scope, req.source_session_id, now],
         ).map_err(|e| e.to_string())?;
 
-        Memory {
+        Ok::<Memory, String>(Memory {
             id,
             workspace_id,
             content: req.content,
@@ -115,8 +116,10 @@ pub async fn create_memory(
             superseded_reason: None,
             created_at: now.clone(),
             updated_at: now,
-        }
-    };
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())??;
 
     // Best-effort embedding generation (outside DB lock)
     let ollama_url = read_ollama_url(&state);
@@ -125,36 +128,49 @@ pub async fn create_memory(
     Ok(memory)
 }
 
-#[tauri::command(async)]
-pub fn list_memories(state: State<DbState>, workspace_id: String) -> Result<Vec<Memory>, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let sql = format!(
-        "SELECT {} FROM memories WHERE workspace_id = ?1 AND scope = 'workspace' ORDER BY is_pinned DESC, created_at DESC",
-        MEMORY_COLUMNS
-    );
-    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-    let items = stmt
-        .query_map(rusqlite::params![workspace_id], row_to_memory)
-        .map_err(|e| e.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    Ok(items)
+#[tauri::command]
+pub async fn list_memories(
+    state: State<'_, DbState>,
+    workspace_id: String,
+) -> Result<Vec<Memory>, String> {
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let sql = format!(
+            "SELECT {} FROM memories WHERE workspace_id = ?1 AND scope = 'workspace' ORDER BY is_pinned DESC, created_at DESC",
+            MEMORY_COLUMNS
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let items = stmt
+            .query_map(rusqlite::params![workspace_id], row_to_memory)
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(items)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn list_global_memories(state: State<DbState>) -> Result<Vec<Memory>, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let sql = format!(
-        "SELECT {} FROM memories WHERE scope = 'global' ORDER BY is_pinned DESC, created_at DESC",
-        MEMORY_COLUMNS
-    );
-    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-    let items = stmt
-        .query_map([], row_to_memory)
-        .map_err(|e| e.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    Ok(items)
+#[tauri::command]
+pub async fn list_global_memories(state: State<'_, DbState>) -> Result<Vec<Memory>, String> {
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let sql = format!(
+            "SELECT {} FROM memories WHERE scope = 'global' ORDER BY is_pinned DESC, created_at DESC",
+            MEMORY_COLUMNS
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let items = stmt
+            .query_map([], row_to_memory)
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(items)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -163,8 +179,9 @@ pub async fn update_memory(
     req: UpdateMemoryRequest,
 ) -> Result<Memory, String> {
     let content_changed = req.content.is_some();
-    let memory = {
-        let conn = state.0.get().map_err(|e| e.to_string())?;
+    let pool = state.0.clone();
+    let memory = tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
         let now = chrono::Utc::now().to_rfc3339();
         conn.execute(
             "UPDATE memories SET
@@ -187,8 +204,10 @@ pub async fn update_memory(
 
         let sql = format!("SELECT {} FROM memories WHERE id = ?1", MEMORY_COLUMNS);
         conn.query_row(&sql, rusqlite::params![req.id], row_to_memory)
-            .map_err(|e| e.to_string())?
-    };
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
 
     // Re-generate embedding if content changed
     if content_changed {
@@ -199,93 +218,126 @@ pub async fn update_memory(
     Ok(memory)
 }
 
-#[tauri::command(async)]
-pub fn delete_memory(auth: State<AuthState>, state: State<DbState>, id: String) -> Result<(), String> {
-    require_auth_for_destructive_ops(&auth, &state)?;
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    conn.execute("DELETE FROM memories WHERE id = ?1", rusqlite::params![id])
-        .map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-#[tauri::command(async)]
-pub fn delete_workspace_facts(auth: State<AuthState>, state: State<DbState>, workspace_id: String) -> Result<i64, String> {
-    require_auth_for_destructive_ops(&auth, &state)?;
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    conn.execute(
-        "DELETE FROM memories WHERE workspace_id = ?1 AND scope = 'workspace' AND memory_type = 'fact'",
-        rusqlite::params![workspace_id],
-    )
-    .map(|count| count as i64)
-    .map_err(|e| e.to_string())
-}
-
-#[tauri::command(async)]
-pub fn get_active_memories(
-    state: State<DbState>,
-    workspace_id: String,
-) -> Result<Vec<Memory>, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    // Return both workspace-scoped memories for this workspace AND all global memories
-    let sql = format!(
-        "SELECT {} FROM memories WHERE is_active = 1 AND ((workspace_id = ?1 AND scope = 'workspace') OR scope = 'global') ORDER BY scope ASC, is_pinned DESC, created_at DESC",
-        MEMORY_COLUMNS
-    );
-    let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-    let items = stmt
-        .query_map(rusqlite::params![workspace_id], row_to_memory)
-        .map_err(|e| e.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    Ok(items)
-}
-
-#[tauri::command(async)]
-pub fn delete_all_memories(
-    auth: State<AuthState>,
-    state: State<DbState>,
-    workspace_id: String,
-    scope: String,
+#[tauri::command]
+pub async fn delete_memory(
+    auth: State<'_, AuthState>,
+    state: State<'_, DbState>,
+    id: String,
 ) -> Result<(), String> {
     require_auth_for_destructive_ops(&auth, &state)?;
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    if scope == "global" {
-        conn.execute("DELETE FROM memories WHERE scope = 'global'", [])
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM memories WHERE id = ?1", rusqlite::params![id])
             .map_err(|e| e.to_string())?;
-    } else {
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn delete_workspace_facts(
+    auth: State<'_, AuthState>,
+    state: State<'_, DbState>,
+    workspace_id: String,
+) -> Result<i64, String> {
+    require_auth_for_destructive_ops(&auth, &state)?;
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
         conn.execute(
-            "DELETE FROM memories WHERE workspace_id = ?1 AND scope = 'workspace'",
+            "DELETE FROM memories WHERE workspace_id = ?1 AND scope = 'workspace' AND memory_type = 'fact'",
             rusqlite::params![workspace_id],
         )
-        .map_err(|e| e.to_string())?;
-    }
-    Ok(())
+        .map(|count| count as i64)
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn deactivate_all_memories(
-    auth: State<AuthState>,
-    state: State<DbState>,
+#[tauri::command]
+pub async fn get_active_memories(
+    state: State<'_, DbState>,
+    workspace_id: String,
+) -> Result<Vec<Memory>, String> {
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        // Return both workspace-scoped memories for this workspace AND all global memories
+        let sql = format!(
+            "SELECT {} FROM memories WHERE is_active = 1 AND ((workspace_id = ?1 AND scope = 'workspace') OR scope = 'global') ORDER BY scope ASC, is_pinned DESC, created_at DESC",
+            MEMORY_COLUMNS
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let items = stmt
+            .query_map(rusqlite::params![workspace_id], row_to_memory)
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(items)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn delete_all_memories(
+    auth: State<'_, AuthState>,
+    state: State<'_, DbState>,
     workspace_id: String,
     scope: String,
 ) -> Result<(), String> {
     require_auth_for_destructive_ops(&auth, &state)?;
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let now = chrono::Utc::now().to_rfc3339();
-    if scope == "global" {
-        conn.execute(
-            "UPDATE memories SET is_active = 0, updated_at = ?1 WHERE scope = 'global' AND is_active = 1",
-            rusqlite::params![now],
-        )
-        .map_err(|e| e.to_string())?;
-    } else {
-        conn.execute(
-            "UPDATE memories SET is_active = 0, updated_at = ?1 WHERE workspace_id = ?2 AND scope = 'workspace' AND is_active = 1",
-            rusqlite::params![now, workspace_id],
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        if scope == "global" {
+            conn.execute("DELETE FROM memories WHERE scope = 'global'", [])
+                .map_err(|e| e.to_string())?;
+        } else {
+            conn.execute(
+                "DELETE FROM memories WHERE workspace_id = ?1 AND scope = 'workspace'",
+                rusqlite::params![workspace_id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn deactivate_all_memories(
+    auth: State<'_, AuthState>,
+    state: State<'_, DbState>,
+    workspace_id: String,
+    scope: String,
+) -> Result<(), String> {
+    require_auth_for_destructive_ops(&auth, &state)?;
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let now = chrono::Utc::now().to_rfc3339();
+        if scope == "global" {
+            conn.execute(
+                "UPDATE memories SET is_active = 0, updated_at = ?1 WHERE scope = 'global' AND is_active = 1",
+                rusqlite::params![now],
+            )
+            .map_err(|e| e.to_string())?;
+        } else {
+            conn.execute(
+                "UPDATE memories SET is_active = 0, updated_at = ?1 WHERE workspace_id = ?2 AND scope = 'workspace' AND is_active = 1",
+                rusqlite::params![now, workspace_id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -294,20 +346,24 @@ pub async fn extract_memories(
     req: ExtractMemoriesRequest,
 ) -> Result<Vec<Memory>, String> {
     // 1. Get existing memories to avoid duplicates
-    let existing: Vec<String> = {
-        let conn = state.0.get().map_err(|e| e.to_string())?;
+    let pool = state.0.clone();
+    let ws_id = req.workspace_id.clone();
+    let existing: Vec<String> = tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare("SELECT content FROM memories WHERE workspace_id = ?1 AND is_active = 1")
             .map_err(|e| e.to_string())?;
         let results: Vec<String> = stmt
-            .query_map(rusqlite::params![req.workspace_id], |row| {
+            .query_map(rusqlite::params![ws_id], |row| {
                 row.get::<_, String>(0)
             })
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
-        results
-    };
+        Ok::<Vec<String>, String>(results)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
 
     // 2. Build extraction prompt
     let conversation = req
@@ -393,33 +449,55 @@ Example: [{{"content": "User is studying machine learning", "memory_type": "fact
         let id = uuid::Uuid::new_v4().to_string();
 
         {
-            let conn = state.0.get().map_err(|e| e.to_string())?;
-            conn.execute(
-                "INSERT INTO memories (id, workspace_id, content, memory_type, scope, source_session_id, is_pinned, is_active, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, 'workspace', ?5, 0, 1, ?6, ?6)",
-                rusqlite::params![id, req.workspace_id, em.content, valid_type, req.session_id, now],
-            ).map_err(|e| e.to_string())?;
+            let pool = state.0.clone();
+            let id_ins = id.clone();
+            let ws_ins = req.workspace_id.clone();
+            let content_ins = em.content.clone();
+            let type_ins = valid_type.clone();
+            let sid_ins = req.session_id.clone();
+            let now_ins = now.clone();
+            tokio::task::spawn_blocking(move || {
+                let conn = pool.get().map_err(|e| e.to_string())?;
+                conn.execute(
+                    "INSERT INTO memories (id, workspace_id, content, memory_type, scope, source_session_id, is_pinned, is_active, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, 'workspace', ?5, 0, 1, ?6, ?6)",
+                    rusqlite::params![id_ins, ws_ins, content_ins, type_ins, sid_ins, now_ins],
+                ).map_err(|e| e.to_string())?;
+                Ok::<(), String>(())
+            })
+            .await
+            .map_err(|e| e.to_string())??;
         }
 
         // Generate and store embedding (best-effort, outside DB lock)
-        let embedding_model = {
-            let conn = state.0.get().map_err(|e| e.to_string())?;
+        let pool = state.0.clone();
+        let embedding_model = tokio::task::spawn_blocking(move || {
+            let conn = pool.get().ok()?;
             get_embedding_model(&conn)
-        };
+        })
+        .await
+        .unwrap_or(None);
 
         if let Some(embedding_model) = embedding_model {
             if let Ok(embedding) = client
                 .generate_embedding("memory_command", &embedding_model, &em.content)
                 .await
             {
-                if let Ok(conn) = state.0.get() {
+                let pool = state.0.clone();
+                let id_emb = id.clone();
+                let now_emb = now.clone();
+                let model_emb = embedding_model.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    let conn = pool.get().ok()?;
                     let embedding_bytes =
                         crate::services::vector_index::f32_vec_to_bytes(&embedding);
                     let _ = conn.execute(
                         "INSERT OR REPLACE INTO memory_embeddings (memory_id, embedding, model, created_at) VALUES (?1, ?2, ?3, ?4)",
-                        rusqlite::params![id, embedding_bytes, embedding_model, now],
+                        rusqlite::params![id_emb, embedding_bytes, model_emb, now_emb],
                     );
-                }
+                    Some(())
+                })
+                .await;
             }
         }
 
@@ -499,74 +577,84 @@ fn row_to_summary(row: &rusqlite::Row) -> rusqlite::Result<MemorySummary> {
     })
 }
 
-#[tauri::command(async)]
-pub fn get_memory_summary(
-    state: State<DbState>,
+#[tauri::command]
+pub async fn get_memory_summary(
+    state: State<'_, DbState>,
     scope: String,
     workspace_id: Option<String>,
 ) -> Result<Option<MemorySummary>, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let result = if scope == "global" {
-        conn.query_row(
-            "SELECT id, scope, workspace_id, content, is_auto_generated, generated_at, edited_at FROM memory_summaries WHERE scope = 'global'",
-            [],
-            row_to_summary,
-        )
-    } else {
-        conn.query_row(
-            "SELECT id, scope, workspace_id, content, is_auto_generated, generated_at, edited_at FROM memory_summaries WHERE scope = 'workspace' AND workspace_id = ?1",
-            rusqlite::params![workspace_id],
-            row_to_summary,
-        )
-    };
-    match result {
-        Ok(s) => Ok(Some(s)),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-        Err(e) => Err(e.to_string()),
-    }
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let result = if scope == "global" {
+            conn.query_row(
+                "SELECT id, scope, workspace_id, content, is_auto_generated, generated_at, edited_at FROM memory_summaries WHERE scope = 'global'",
+                [],
+                row_to_summary,
+            )
+        } else {
+            conn.query_row(
+                "SELECT id, scope, workspace_id, content, is_auto_generated, generated_at, edited_at FROM memory_summaries WHERE scope = 'workspace' AND workspace_id = ?1",
+                rusqlite::params![workspace_id],
+                row_to_summary,
+            )
+        };
+        match result {
+            Ok(s) => Ok(Some(s)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn upsert_memory_summary(
-    state: State<DbState>,
+#[tauri::command]
+pub async fn upsert_memory_summary(
+    state: State<'_, DbState>,
     scope: String,
     workspace_id: Option<String>,
     content: String,
 ) -> Result<MemorySummary, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
-    let ws_id = if scope == "global" {
-        None
-    } else {
-        workspace_id
-    };
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let now = chrono::Utc::now().to_rfc3339();
+        let ws_id = if scope == "global" {
+            None
+        } else {
+            workspace_id.as_deref()
+        };
 
-    snapshot_current_summary(&conn, &scope, ws_id.as_deref())?;
+        snapshot_current_summary(&conn, &scope, ws_id)?;
 
-    conn.execute(
-        "INSERT INTO memory_summaries (id, scope, workspace_id, content, is_auto_generated, generated_at, edited_at)
-         VALUES (?1, ?2, ?3, ?4, 0, ?5, ?5)
-         ON CONFLICT(scope, workspace_id) DO UPDATE SET content = excluded.content, is_auto_generated = 0, edited_at = excluded.edited_at",
-        rusqlite::params![id, scope, ws_id, content, now],
-    ).map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO memory_summaries (id, scope, workspace_id, content, is_auto_generated, generated_at, edited_at)
+             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?5)
+             ON CONFLICT(scope, workspace_id) DO UPDATE SET content = excluded.content, is_auto_generated = 0, edited_at = excluded.edited_at",
+            rusqlite::params![id, scope, ws_id, content, now],
+        ).map_err(|e| e.to_string())?;
 
-    // Read back the row (may have been updated, not inserted)
-    let summary = if scope == "global" {
-        conn.query_row(
-            "SELECT id, scope, workspace_id, content, is_auto_generated, generated_at, edited_at FROM memory_summaries WHERE scope = 'global'",
-            [],
-            row_to_summary,
-        )
-    } else {
-        conn.query_row(
-            "SELECT id, scope, workspace_id, content, is_auto_generated, generated_at, edited_at FROM memory_summaries WHERE scope = 'workspace' AND workspace_id = ?1",
-            rusqlite::params![ws_id],
-            row_to_summary,
-        )
-    }.map_err(|e| e.to_string())?;
+        // Read back the row (may have been updated, not inserted)
+        let summary = if scope == "global" {
+            conn.query_row(
+                "SELECT id, scope, workspace_id, content, is_auto_generated, generated_at, edited_at FROM memory_summaries WHERE scope = 'global'",
+                [],
+                row_to_summary,
+            )
+        } else {
+            conn.query_row(
+                "SELECT id, scope, workspace_id, content, is_auto_generated, generated_at, edited_at FROM memory_summaries WHERE scope = 'workspace' AND workspace_id = ?1",
+                rusqlite::params![ws_id],
+                row_to_summary,
+            )
+        }.map_err(|e| e.to_string())?;
 
-    Ok(summary)
+        Ok(summary)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -576,10 +664,13 @@ pub async fn regenerate_memory_summary(
     workspace_id: Option<String>,
 ) -> Result<MemorySummary, String> {
     // Gather all active facts+preferences for this scope
-    let memories: Vec<(String, String)> = {
-        let conn = state.0.get().map_err(|e| e.to_string())?;
+    let pool = state.0.clone();
+    let scope_gather = scope.clone();
+    let ws_gather = workspace_id.clone();
+    let memories: Vec<(String, String)> = tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
         let mut items = Vec::new();
-        if scope == "global" {
+        if scope_gather == "global" {
             let mut stmt = conn.prepare(
                 "SELECT content, memory_type FROM memories WHERE scope = 'global' AND is_active = 1 ORDER BY created_at ASC"
             ).map_err(|e| e.to_string())?;
@@ -589,7 +680,7 @@ pub async fn regenerate_memory_summary(
                 })
                 .map_err(|e| e.to_string())?;
             items = rows.flatten().collect();
-        } else if let Some(ref ws_id) = workspace_id {
+        } else if let Some(ref ws_id) = ws_gather {
             let mut stmt = conn.prepare(
                 "SELECT content, memory_type FROM memories WHERE scope = 'workspace' AND workspace_id = ?1 AND is_active = 1 ORDER BY created_at ASC"
             ).map_err(|e| e.to_string())?;
@@ -600,27 +691,39 @@ pub async fn regenerate_memory_summary(
                 .map_err(|e| e.to_string())?;
             items = rows.flatten().collect();
         }
-        items
-    };
+        Ok::<Vec<(String, String)>, String>(items)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
 
     if memories.is_empty() {
         // Store empty summary
-        let conn = state.0.get().map_err(|e| e.to_string())?;
-        let id = uuid::Uuid::new_v4().to_string();
-        let now = chrono::Utc::now().to_rfc3339();
-        let ws_id = if scope == "global" {
-            None
-        } else {
-            workspace_id.clone()
-        };
-        snapshot_current_summary(&conn, &scope, ws_id.as_deref())?;
-        conn.execute(
-            "INSERT INTO memory_summaries (id, scope, workspace_id, content, is_auto_generated, generated_at, edited_at)
-             VALUES (?1, ?2, ?3, '', 1, ?4, NULL)
-             ON CONFLICT(scope, workspace_id) DO UPDATE SET content = '', is_auto_generated = 1, generated_at = excluded.generated_at, edited_at = NULL",
-            rusqlite::params![id, scope, ws_id, now],
-        ).map_err(|e| e.to_string())?;
-        return get_memory_summary(state, scope, workspace_id)?
+        let pool = state.0.clone();
+        let scope_empty = scope.clone();
+        let ws_empty = workspace_id.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = pool.get().map_err(|e| e.to_string())?;
+            let id = uuid::Uuid::new_v4().to_string();
+            let now = chrono::Utc::now().to_rfc3339();
+            let ws_id = if scope_empty == "global" {
+                None
+            } else {
+                ws_empty.as_deref()
+            };
+            snapshot_current_summary(&conn, &scope_empty, ws_id)?;
+            conn.execute(
+                "INSERT INTO memory_summaries (id, scope, workspace_id, content, is_auto_generated, generated_at, edited_at)
+                 VALUES (?1, ?2, ?3, '', 1, ?4, NULL)
+                 ON CONFLICT(scope, workspace_id) DO UPDATE SET content = '', is_auto_generated = 1, generated_at = excluded.generated_at, edited_at = NULL",
+                rusqlite::params![id, scope_empty, ws_id, now],
+            ).map_err(|e| e.to_string())?;
+            Ok::<(), String>(())
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+
+        return get_memory_summary(state, scope, workspace_id)
+            .await?
             .ok_or_else(|| "Failed to create summary".to_string());
     }
 
@@ -659,10 +762,14 @@ pub async fn regenerate_memory_summary(
         return Err("Ollama not available".to_string());
     };
 
-    let model = {
-        let conn = state.0.get().map_err(|e| e.to_string())?;
-        get_configured_chat_model(&conn)
-    };
+    let pool = state.0.clone();
+    let model = tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        Ok::<Option<String>, String>(get_configured_chat_model(&conn))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
     let Some(model) = model else {
         return Err("No chat model configured".to_string());
     };
@@ -678,23 +785,32 @@ pub async fn regenerate_memory_summary(
         .map_err(|e| e.to_string())?;
 
     // Store the generated summary
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
-    let ws_id = if scope == "global" {
-        None
-    } else {
-        workspace_id.clone()
-    };
-    snapshot_current_summary(&conn, &scope, ws_id.as_deref())?;
-    conn.execute(
-        "INSERT INTO memory_summaries (id, scope, workspace_id, content, is_auto_generated, generated_at, edited_at)
-         VALUES (?1, ?2, ?3, ?4, 1, ?5, NULL)
-         ON CONFLICT(scope, workspace_id) DO UPDATE SET content = excluded.content, is_auto_generated = 1, generated_at = excluded.generated_at, edited_at = NULL",
-        rusqlite::params![id, scope, ws_id, summary_text.trim(), now],
-    ).map_err(|e| e.to_string())?;
+    let pool = state.0.clone();
+    let scope_store = scope.clone();
+    let ws_store = workspace_id.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let now = chrono::Utc::now().to_rfc3339();
+        let ws_id = if scope_store == "global" {
+            None
+        } else {
+            ws_store.as_deref()
+        };
+        snapshot_current_summary(&conn, &scope_store, ws_id)?;
+        conn.execute(
+            "INSERT INTO memory_summaries (id, scope, workspace_id, content, is_auto_generated, generated_at, edited_at)
+             VALUES (?1, ?2, ?3, ?4, 1, ?5, NULL)
+             ON CONFLICT(scope, workspace_id) DO UPDATE SET content = excluded.content, is_auto_generated = 1, generated_at = excluded.generated_at, edited_at = NULL",
+            rusqlite::params![id, scope_store, ws_id, summary_text.trim(), now],
+        ).map_err(|e| e.to_string())?;
+        Ok::<(), String>(())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
 
-    get_memory_summary(state, scope, workspace_id)?
+    get_memory_summary(state, scope, workspace_id)
+        .await?
         .ok_or_else(|| "Failed to read generated summary".to_string())
 }
 
@@ -710,90 +826,100 @@ fn row_to_snapshot(row: &rusqlite::Row) -> rusqlite::Result<MemorySummarySnapsho
     })
 }
 
-#[tauri::command(async)]
-pub fn list_memory_summary_snapshots(
-    state: State<DbState>,
+#[tauri::command]
+pub async fn list_memory_summary_snapshots(
+    state: State<'_, DbState>,
     scope: String,
     workspace_id: Option<String>,
 ) -> Result<Vec<MemorySummarySnapshot>, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let cols = "id, summary_id, scope, workspace_id, content, is_auto_generated, snapshotted_at";
-    let items: Vec<MemorySummarySnapshot> = if scope == "global" {
-        let sql = format!(
-            "SELECT {} FROM memory_summary_snapshots WHERE scope = 'global' ORDER BY snapshotted_at DESC",
-            cols
-        );
-        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map([], row_to_snapshot)
-            .map_err(|e| e.to_string())?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?
-    } else {
-        let sql = format!(
-            "SELECT {} FROM memory_summary_snapshots WHERE scope = 'workspace' AND workspace_id = ?1 ORDER BY snapshotted_at DESC",
-            cols
-        );
-        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map(rusqlite::params![workspace_id], row_to_snapshot)
-            .map_err(|e| e.to_string())?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?
-    };
-    Ok(items)
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let cols = "id, summary_id, scope, workspace_id, content, is_auto_generated, snapshotted_at";
+        let items: Vec<MemorySummarySnapshot> = if scope == "global" {
+            let sql = format!(
+                "SELECT {} FROM memory_summary_snapshots WHERE scope = 'global' ORDER BY snapshotted_at DESC",
+                cols
+            );
+            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], row_to_snapshot)
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?
+        } else {
+            let sql = format!(
+                "SELECT {} FROM memory_summary_snapshots WHERE scope = 'workspace' AND workspace_id = ?1 ORDER BY snapshotted_at DESC",
+                cols
+            );
+            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(rusqlite::params![workspace_id], row_to_snapshot)
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?
+        };
+        Ok(items)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn restore_memory_summary_snapshot(
-    state: State<DbState>,
+#[tauri::command]
+pub async fn restore_memory_summary_snapshot(
+    state: State<'_, DbState>,
     snapshot_id: String,
 ) -> Result<MemorySummary, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
 
-    let snap: MemorySummarySnapshot = conn
-        .query_row(
-            "SELECT id, summary_id, scope, workspace_id, content, is_auto_generated, snapshotted_at
-             FROM memory_summary_snapshots WHERE id = ?1",
-            rusqlite::params![snapshot_id],
-            row_to_snapshot,
-        )
+        let snap: MemorySummarySnapshot = conn
+            .query_row(
+                "SELECT id, summary_id, scope, workspace_id, content, is_auto_generated, snapshotted_at
+                 FROM memory_summary_snapshots WHERE id = ?1",
+                rusqlite::params![snapshot_id],
+                row_to_snapshot,
+            )
+            .map_err(|e| e.to_string())?;
+
+        // Snapshot the currently-live summary before overwriting it with the restored content
+        snapshot_current_summary(&conn, &snap.scope, snap.workspace_id.as_deref())?;
+
+        let id = uuid::Uuid::new_v4().to_string();
+        let now = chrono::Utc::now().to_rfc3339();
+        let auto = if snap.is_auto_generated { 1 } else { 0 };
+        conn.execute(
+            "INSERT INTO memory_summaries (id, scope, workspace_id, content, is_auto_generated, generated_at, edited_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+             ON CONFLICT(scope, workspace_id) DO UPDATE SET content = excluded.content, is_auto_generated = excluded.is_auto_generated, edited_at = excluded.edited_at",
+            rusqlite::params![id, snap.scope, snap.workspace_id, snap.content, auto, now],
+        ).map_err(|e| e.to_string())?;
+
+        let cols = "id, scope, workspace_id, content, is_auto_generated, generated_at, edited_at";
+        let summary = if snap.scope == "global" {
+            conn.query_row(
+                &format!(
+                    "SELECT {} FROM memory_summaries WHERE scope = 'global'",
+                    cols
+                ),
+                [],
+                row_to_summary,
+            )
+        } else {
+            conn.query_row(
+                &format!(
+                    "SELECT {} FROM memory_summaries WHERE scope = 'workspace' AND workspace_id = ?1",
+                    cols
+                ),
+                rusqlite::params![snap.workspace_id],
+                row_to_summary,
+            )
+        }
         .map_err(|e| e.to_string())?;
 
-    // Snapshot the currently-live summary before overwriting it with the restored content
-    snapshot_current_summary(&conn, &snap.scope, snap.workspace_id.as_deref())?;
-
-    let id = uuid::Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
-    let auto = if snap.is_auto_generated { 1 } else { 0 };
-    conn.execute(
-        "INSERT INTO memory_summaries (id, scope, workspace_id, content, is_auto_generated, generated_at, edited_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
-         ON CONFLICT(scope, workspace_id) DO UPDATE SET content = excluded.content, is_auto_generated = excluded.is_auto_generated, edited_at = excluded.edited_at",
-        rusqlite::params![id, snap.scope, snap.workspace_id, snap.content, auto, now],
-    ).map_err(|e| e.to_string())?;
-
-    let cols = "id, scope, workspace_id, content, is_auto_generated, generated_at, edited_at";
-    let summary = if snap.scope == "global" {
-        conn.query_row(
-            &format!(
-                "SELECT {} FROM memory_summaries WHERE scope = 'global'",
-                cols
-            ),
-            [],
-            row_to_summary,
-        )
-    } else {
-        conn.query_row(
-            &format!(
-                "SELECT {} FROM memory_summaries WHERE scope = 'workspace' AND workspace_id = ?1",
-                cols
-            ),
-            rusqlite::params![snap.workspace_id],
-            row_to_summary,
-        )
-    }
-    .map_err(|e| e.to_string())?;
-
-    Ok(summary)
+        Ok(summary)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

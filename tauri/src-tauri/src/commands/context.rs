@@ -99,9 +99,17 @@ pub async fn assemble_and_send(
     state: State<'_, DbState>,
     req: AssembleAndSendRequest,
 ) -> Result<String, String> {
+    let pool = state.0.clone();
+    let ws_id = req.workspace_id.clone();
+    let s_id = req.session_id.clone();
     let use_fast_path = {
-        let conn_guard = state.0.get().map_err(|e| e.to_string())?;
-        !workspace_has_enriched_context(&conn_guard, &req.workspace_id, &req.session_id)?
+        let pool = pool.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = pool.get().map_err(|e| e.to_string())?;
+            workspace_has_enriched_context(&conn, &ws_id, &s_id).map(|enriched| !enriched)
+        })
+        .await
+        .map_err(|e| e.to_string())??
     };
 
     let client_url = req
@@ -112,10 +120,14 @@ pub async fn assemble_and_send(
     let client = OllamaClient::new(client_url)?;
 
     if use_fast_path {
-        let messages = {
-            let conn_guard = state.0.get().map_err(|e| e.to_string())?;
-            load_raw_history(&conn_guard, &req.session_id)?
-        };
+        let pool = pool.clone();
+        let s_id = req.session_id.clone();
+        let messages = tokio::task::spawn_blocking(move || {
+            let conn = pool.get().map_err(|e| e.to_string())?;
+            load_raw_history(&conn, &s_id)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
 
         // Apply context-window truncation even on the fast path so that long
         // conversations don't silently overflow the model's context limit.
@@ -147,18 +159,21 @@ pub async fn assemble_and_send(
     }
 
     // 0. Embed the latest user message for semantic memory retrieval
-    let last_user_message = {
-        let conn_guard = state.0.get().map_err(|e| e.to_string())?;
-        conn_guard.query_row(
-            "SELECT content FROM messages WHERE session_id = ?1 AND role = 'user' ORDER BY created_at DESC LIMIT 1",
-            rusqlite::params![req.session_id],
-            |row| row.get::<_, String>(0),
-        ).ok()
-    };
-
-    let embedding_model = {
-        let conn_guard = state.0.get().map_err(|e| e.to_string())?;
-        get_embedding_model(&conn_guard)
+    let (last_user_message, embedding_model) = {
+        let pool = pool.clone();
+        let s_id = req.session_id.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = pool.get().map_err(|e| e.to_string())?;
+            let msg = conn.query_row(
+                "SELECT content FROM messages WHERE session_id = ?1 AND role = 'user' ORDER BY created_at DESC LIMIT 1",
+                rusqlite::params![s_id],
+                |row| row.get::<_, String>(0),
+            ).ok();
+            let emb = get_embedding_model(&conn);
+            Ok::<_, String>((msg, emb))
+        })
+        .await
+        .map_err(|e| e.to_string())??
     };
 
     let query_embedding = if let (Some(msg), Some(model)) = (&last_user_message, &embedding_model) {
@@ -170,41 +185,46 @@ pub async fn assemble_and_send(
         None
     };
 
-    // 1. Build context
-    let (messages, sources) = {
-        let conn_guard = state.0.get().map_err(|e| e.to_string())?;
-        assemble_context(
-            &conn_guard,
-            &req.workspace_id,
-            &req.session_id,
-            &req.model_name,
-            &req.options,
+    // 1. Build context and save snapshot
+    let pool_clone = pool.clone();
+    let req_ws_id = req.workspace_id.clone();
+    let req_s_id = req.session_id.clone();
+    let req_model = req.model_name.clone();
+    let req_opts = req.options.clone();
+    let (messages, sources) = tokio::task::spawn_blocking(move || {
+        let conn = pool_clone.get().map_err(|e| e.to_string())?;
+        let (messages, sources) = assemble_context(
+            &conn,
+            &req_ws_id,
+            &req_s_id,
+            &req_model,
+            &req_opts,
             query_embedding.as_deref(),
-        )?
-    };
+        )?;
 
-    // Save snapshot AFTER destructuring
-    {
-        let conn_guard = state.0.get().map_err(|e| e.to_string())?;
         let snapshot_id = uuid::Uuid::new_v4().to_string();
         let assembled_text = serde_json::to_string(&messages).unwrap_or_default();
         let sources_json = serde_json::to_string(&sources).unwrap_or_default();
         let tokens_used = crate::services::context_assembler::estimate_tokens(&assembled_text);
 
-        let last_msg_id: String = conn_guard
+        let last_msg_id: String = conn
             .query_row(
                 "SELECT id FROM messages WHERE session_id = ?1 ORDER BY created_at DESC LIMIT 1",
-                rusqlite::params![req.session_id],
+                rusqlite::params![req_s_id],
                 |row| row.get(0),
             )
             .unwrap_or_else(|_| "unknown".to_string());
 
-        let _ = conn_guard.execute(
+        let _ = conn.execute(
             "INSERT INTO context_snapshots (id, session_id, message_id, assembled_context, token_budget, tokens_used, sources_json)
              VALUES (?1, ?2, ?3, ?4, 8192, ?5, ?6)",
-            rusqlite::params![snapshot_id, req.session_id, last_msg_id, assembled_text, tokens_used as i32, sources_json],
+            rusqlite::params![snapshot_id, req_s_id, last_msg_id, assembled_text, tokens_used as i32, sources_json],
         );
-    }
+
+        Ok::<_, String>((messages, sources))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
 
     // Send event for sources so frontend knows what context was used
     let _ = app.emit(&format!("context-sources-{}", req.session_id), sources);

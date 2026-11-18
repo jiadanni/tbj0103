@@ -2,11 +2,12 @@ use crate::db::DbState;
 use crate::services::graph_algorithms::{
     CommunityResult, GraphEdge, GraphNode, PageRankResult, ShortestPathResult,
 };
+use rusqlite::Connection;
 use tauri::State;
 
 /// Fetch all concept nodes and links for `workspace_id` from the database.
 fn load_graph(
-    conn: &rusqlite::Connection,
+    conn: &Connection,
     workspace_id: &str,
 ) -> Result<(Vec<GraphNode>, Vec<GraphEdge>), String> {
     let mut stmt = conn
@@ -46,45 +47,60 @@ fn load_graph(
     Ok((nodes, edges))
 }
 
-#[tauri::command(async)]
-pub fn compute_pagerank(
-    state: State<DbState>,
+#[tauri::command]
+pub async fn compute_pagerank(
+    state: State<'_, DbState>,
     workspace_id: String,
     damping: Option<f64>,
     iterations: Option<usize>,
 ) -> Result<Vec<PageRankResult>, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let (nodes, edges) = load_graph(&conn, &workspace_id)?;
-    Ok(crate::services::graph_algorithms::compute_pagerank(
-        &nodes,
-        &edges,
-        damping.unwrap_or(0.85),
-        iterations.unwrap_or(100),
-    ))
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let (nodes, edges) = load_graph(&conn, &workspace_id)?;
+        Ok(crate::services::graph_algorithms::compute_pagerank(
+            &nodes,
+            &edges,
+            damping.unwrap_or(0.85),
+            iterations.unwrap_or(100),
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn detect_communities(
-    state: State<DbState>,
+#[tauri::command]
+pub async fn detect_communities(
+    state: State<'_, DbState>,
     workspace_id: String,
 ) -> Result<Vec<CommunityResult>, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let (nodes, edges) = load_graph(&conn, &workspace_id)?;
-    Ok(crate::services::graph_algorithms::detect_communities(
-        &nodes, &edges,
-    ))
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let (nodes, edges) = load_graph(&conn, &workspace_id)?;
+        Ok(crate::services::graph_algorithms::detect_communities(
+            &nodes, &edges,
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn find_shortest_path(
-    state: State<DbState>,
+#[tauri::command]
+pub async fn find_shortest_path(
+    state: State<'_, DbState>,
     workspace_id: String,
     source_id: String,
     target_id: String,
 ) -> Result<ShortestPathResult, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let (nodes, edges) = load_graph(&conn, &workspace_id)?;
-    Ok(crate::services::graph_algorithms::find_shortest_path(
-        &nodes, &edges, &source_id, &target_id,
-    ))
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let (nodes, edges) = load_graph(&conn, &workspace_id)?;
+        Ok(crate::services::graph_algorithms::find_shortest_path(
+            &nodes, &edges, &source_id, &target_id,
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

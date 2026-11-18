@@ -117,55 +117,75 @@ fn load_meta(conn: &rusqlite::Connection, workspace_id: &str) -> roadmap_export:
 // Text-format commands
 // ---------------------------------------------------------------------------
 
-#[tauri::command(async)]
-pub fn export_roadmap_markdown(
-    auth: State<AuthState>,
-    state: State<DbState>,
+#[tauri::command]
+pub async fn export_roadmap_markdown(
+    auth: State<'_, AuthState>,
+    state: State<'_, DbState>,
     req: RoadmapExportRequest,
 ) -> Result<String, String> {
     require_auth(&auth, &state)?;
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let tree = load_tree(&conn, &req.workspace_id)?;
-    let meta = load_meta(&conn, &req.workspace_id);
-    Ok(roadmap_export::render_markdown_outline(&tree, &meta))
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let tree = load_tree(&conn, &req.workspace_id)?;
+        let meta = load_meta(&conn, &req.workspace_id);
+        Ok(roadmap_export::render_markdown_outline(&tree, &meta))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn export_roadmap_json(
-    auth: State<AuthState>,
-    state: State<DbState>,
+#[tauri::command]
+pub async fn export_roadmap_json(
+    auth: State<'_, AuthState>,
+    state: State<'_, DbState>,
     req: RoadmapExportRequest,
 ) -> Result<String, String> {
     require_auth(&auth, &state)?;
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let tree = load_tree(&conn, &req.workspace_id)?;
-    let meta = load_meta(&conn, &req.workspace_id);
-    roadmap_export::render_json(&tree, &meta)
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let tree = load_tree(&conn, &req.workspace_id)?;
+        let meta = load_meta(&conn, &req.workspace_id);
+        roadmap_export::render_json(&tree, &meta)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn export_roadmap_mermaid(
-    auth: State<AuthState>,
-    state: State<DbState>,
+#[tauri::command]
+pub async fn export_roadmap_mermaid(
+    auth: State<'_, AuthState>,
+    state: State<'_, DbState>,
     req: RoadmapExportRequest,
 ) -> Result<String, String> {
     require_auth(&auth, &state)?;
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let tree = load_tree(&conn, &req.workspace_id)?;
-    let meta = load_meta(&conn, &req.workspace_id);
-    Ok(roadmap_export::render_mermaid(&tree, &meta))
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let tree = load_tree(&conn, &req.workspace_id)?;
+        let meta = load_meta(&conn, &req.workspace_id);
+        Ok(roadmap_export::render_mermaid(&tree, &meta))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn export_roadmap_csv(
-    auth: State<AuthState>,
-    state: State<DbState>,
+#[tauri::command]
+pub async fn export_roadmap_csv(
+    auth: State<'_, AuthState>,
+    state: State<'_, DbState>,
     req: RoadmapExportRequest,
 ) -> Result<String, String> {
     require_auth(&auth, &state)?;
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let tree = load_tree(&conn, &req.workspace_id)?;
-    Ok(roadmap_export::render_csv(&tree))
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let tree = load_tree(&conn, &req.workspace_id)?;
+        Ok(roadmap_export::render_csv(&tree))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 // ---------------------------------------------------------------------------

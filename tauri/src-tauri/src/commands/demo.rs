@@ -40,13 +40,18 @@ const DEMO_SOURCE_MUSIC_WEB: &str = "demo-source-music-web-theory-0000001";
 const DEMO_GOAL_ROME_PUNIC: &str = "demo-goal-rome-punic-wars-00000000001";
 const DEMO_NOTE_ROME_LEGATE: &str = "demo-note-rome-legate-duties-000000001";
 
-#[tauri::command(async)]
-pub fn activate_demo_mode(auth: State<AuthState>, state: State<DbState>) -> Result<String, String> {
+#[tauri::command]
+pub async fn activate_demo_mode(
+    auth: State<'_, AuthState>,
+    state: State<'_, DbState>,
+) -> Result<String, String> {
     require_auth_for_destructive_ops(&auth, &state)?;
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-    let now = chrono::Utc::now().to_rfc3339();
-    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
 
     // Remove any previous demo data
     for ws_id in DEMO_WORKSPACE_IDS {
@@ -1065,17 +1070,25 @@ Notable achievements:
 
     // Return the first workspace ID as the initially active one
     Ok(DEMO_WS_AI.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn deactivate_demo_mode(auth: State<AuthState>, state: State<DbState>) -> Result<(), String> {
+#[tauri::command]
+pub async fn deactivate_demo_mode(
+    auth: State<'_, AuthState>,
+    state: State<'_, DbState>,
+) -> Result<(), String> {
     require_auth_for_destructive_ops(&auth, &state)?;
-    let conn = state.0.get().map_err(|e| e.to_string())?;
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
 
-    // Disable foreign keys temporarily so we can purge demo data even if some
-    // legacy tables (added via migrations) do not have CASCADE constraints.
-    conn.execute_batch("PRAGMA foreign_keys=OFF;")
-        .map_err(|e| e.to_string())?;
+        // Disable foreign keys temporarily so we can purge demo data even if some
+        // legacy tables (added via migrations) do not have CASCADE constraints.
+        conn.execute_batch("PRAGMA foreign_keys=OFF;")
+            .map_err(|e| e.to_string())?;
 
     // Explicitly delete from tables that may hold demo-prefixed rows.
     // Using id LIKE 'demo-%' or workspace_id LIKE 'demo-%' to catch orphans.
@@ -1138,17 +1151,20 @@ pub fn deactivate_demo_mode(auth: State<AuthState>, state: State<DbState>) -> Re
         )
         .map_err(|e| e.to_string())?;
 
-    // If no workspaces remain, create a default one
-    if workspace_count == 0 {
-        let req = CreateWorkspaceRequest {
-            name: "My Workspace".to_string(),
-            description: None,
-        };
-        workspace_service::create(&conn, req)
-            .map_err(|e| format!("Failed to create default workspace: {}", e))?;
-    }
+        // If no workspaces remain, create a default one
+        if workspace_count == 0 {
+            let req = CreateWorkspaceRequest {
+                name: "My Workspace".to_string(),
+                description: None,
+            };
+            workspace_service::create(&conn, req)
+                .map_err(|e| format!("Failed to create default workspace: {}", e))?;
+        }
 
-    Ok(())
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn create_demo_chat(

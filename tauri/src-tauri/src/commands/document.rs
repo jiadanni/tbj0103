@@ -77,129 +77,159 @@ pub async fn upload_document(
     Ok(doc)
 }
 
-#[tauri::command(async)]
-pub fn list_documents(
-    state: State<DbState>,
+#[tauri::command]
+pub async fn list_documents(
+    state: State<'_, DbState>,
     workspace_id: String,
 ) -> Result<Vec<UploadedDocument>, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let mut stmt = conn.prepare(
-        "SELECT s.id, s.workspace_id, s.filename, s.file_type, s.file_size, s.summary, s.is_processed,
-                COALESCE(sc.chunk_count, 0), s.created_at, s.updated_at
-         FROM sources s
-         LEFT JOIN (SELECT source_id, COUNT(*) as chunk_count FROM source_chunks GROUP BY source_id) sc ON s.id = sc.source_id
-         WHERE s.workspace_id = ?1 AND s.source_type = 'document' ORDER BY s.created_at DESC"
-    ).map_err(|e| e.to_string())?;
-    let items = stmt
-        .query_map(rusqlite::params![workspace_id], |row| {
-            Ok(UploadedDocument {
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let mut stmt = conn.prepare(
+            "SELECT s.id, s.workspace_id, s.filename, s.file_type, s.file_size, s.summary, s.is_processed,
+                    COALESCE(sc.chunk_count, 0), s.created_at, s.updated_at
+             FROM sources s
+             LEFT JOIN (SELECT source_id, COUNT(*) as chunk_count FROM source_chunks GROUP BY source_id) sc ON s.id = sc.source_id
+             WHERE s.workspace_id = ?1 AND s.source_type = 'document' ORDER BY s.created_at DESC"
+        ).map_err(|e| e.to_string())?;
+        let items = stmt
+            .query_map(rusqlite::params![workspace_id], |row| {
+                Ok(UploadedDocument {
+                    id: row.get(0)?,
+                    workspace_id: row.get(1)?,
+                    filename: row.get(2)?,
+                    file_type: row.get(3)?,
+                    file_size: row.get(4)?,
+                    content: "".to_string(), // Omit full content for listing metadata
+                    summary: row.get(5)?,
+                    is_processed: row.get::<_, i32>(6)? != 0,
+                    chunk_count: row.get(7)?,
+                    created_at: row.get(8)?,
+                    updated_at: row.get(9)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(items)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn get_document(
+    state: State<'_, DbState>,
+    id: String,
+) -> Result<Option<UploadedDocument>, String> {
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let result = conn.query_row(
+            "SELECT s.id, s.workspace_id, s.filename, s.file_type, s.file_size, s.content, s.summary, s.is_processed,
+                    COALESCE(sc.chunk_count, 0), s.created_at, s.updated_at
+             FROM sources s
+             LEFT JOIN (SELECT source_id, COUNT(*) as chunk_count FROM source_chunks WHERE source_id = ?1) sc ON s.id = sc.source_id
+             WHERE s.id = ?1 AND s.source_type = 'document'",
+            rusqlite::params![id],
+            |row| Ok(UploadedDocument {
                 id: row.get(0)?,
                 workspace_id: row.get(1)?,
                 filename: row.get(2)?,
                 file_type: row.get(3)?,
                 file_size: row.get(4)?,
-                content: "".to_string(), // Omit full content for listing metadata
-                summary: row.get(5)?,
-                is_processed: row.get::<_, i32>(6)? != 0,
-                chunk_count: row.get(7)?,
-                created_at: row.get(8)?,
-                updated_at: row.get(9)?,
-            })
-        })
-        .map_err(|e| e.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    Ok(items)
+                content: row.get(5)?,
+                summary: row.get(6)?,
+                is_processed: row.get::<_, i32>(7)? != 0,
+                chunk_count: row.get(8)?,
+                created_at: row.get(9)?,
+                updated_at: row.get(10)?,
+            }),
+        );
+        match result {
+            Ok(d) => Ok(Some(d)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-#[tauri::command(async)]
-pub fn get_document(state: State<DbState>, id: String) -> Result<Option<UploadedDocument>, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let result = conn.query_row(
-        "SELECT s.id, s.workspace_id, s.filename, s.file_type, s.file_size, s.content, s.summary, s.is_processed,
-                COALESCE(sc.chunk_count, 0), s.created_at, s.updated_at
-         FROM sources s
-         LEFT JOIN (SELECT source_id, COUNT(*) as chunk_count FROM source_chunks WHERE source_id = ?1) sc ON s.id = sc.source_id
-         WHERE s.id = ?1 AND s.source_type = 'document'",
-        rusqlite::params![id],
-        |row| Ok(UploadedDocument {
-            id: row.get(0)?,
-            workspace_id: row.get(1)?,
-            filename: row.get(2)?,
-            file_type: row.get(3)?,
-            file_size: row.get(4)?,
-            content: row.get(5)?,
-            summary: row.get(6)?,
-            is_processed: row.get::<_, i32>(7)? != 0,
-            chunk_count: row.get(8)?,
-            created_at: row.get(9)?,
-            updated_at: row.get(10)?,
-        }),
-    );
-    match result {
-        Ok(d) => Ok(Some(d)),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
-#[tauri::command(async)]
-pub fn delete_document(auth: State<AuthState>, state: State<DbState>, id: String) -> Result<(), String> {
+#[tauri::command]
+pub async fn delete_document(
+    auth: State<'_, AuthState>,
+    state: State<'_, DbState>,
+    id: String,
+) -> Result<(), String> {
     require_auth_for_destructive_ops(&auth, &state)?;
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    conn.execute("DELETE FROM sources WHERE id = ?1", rusqlite::params![id])
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM sources WHERE id = ?1", rusqlite::params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Chunk the document content and mark it as processed.
 /// Full embedding generation happens asynchronously via the AI service.
-#[tauri::command(async)]
-pub fn process_document(state: State<DbState>, req: ProcessDocumentRequest) -> Result<i64, String> {
-    let mut conn = state.0.get().map_err(|e| e.to_string())?;
-    let content: String = conn
-        .query_row(
-            "SELECT content FROM sources WHERE id = ?1 AND source_type = 'document'",
+#[tauri::command]
+pub async fn process_document(
+    state: State<'_, DbState>,
+    req: ProcessDocumentRequest,
+) -> Result<i64, String> {
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut conn = pool.get().map_err(|e| e.to_string())?;
+        let content: String = conn
+            .query_row(
+                "SELECT content FROM sources WHERE id = ?1 AND source_type = 'document'",
+                rusqlite::params![req.document_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+
+        // Chunk by ~512 words with 50-word overlap
+        let chunks = chunk_text(&content, 512, 50);
+        let chunk_count = chunks.len() as i64;
+        let now = chrono::Utc::now().to_rfc3339();
+
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+
+        tx.execute(
+            "DELETE FROM source_chunks WHERE source_id = ?1",
             rusqlite::params![req.document_id],
-            |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
 
-    // Chunk by ~512 words with 50-word overlap
-    let chunks = chunk_text(&content, 512, 50);
-    let chunk_count = chunks.len() as i64;
-    let now = chrono::Utc::now().to_rfc3339();
-
-    let tx = conn.transaction().map_err(|e| e.to_string())?;
-
-    tx.execute(
-        "DELETE FROM source_chunks WHERE source_id = ?1",
-        rusqlite::params![req.document_id],
-    )
-    .map_err(|e| e.to_string())?;
-
-    {
-        let mut stmt = tx.prepare(
-            "INSERT INTO source_chunks (id, source_id, content, chunk_index, created_at) VALUES (?1, ?2, ?3, ?4, ?5)"
-        ).map_err(|e| e.to_string())?;
-
-        for (i, chunk) in chunks.iter().enumerate() {
-            let chunk_id = uuid::Uuid::new_v4().to_string();
-            stmt.execute(
-                rusqlite::params![chunk_id, req.document_id, chunk, i as i64, now],
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO source_chunks (id, source_id, content, chunk_index, created_at) VALUES (?1, ?2, ?3, ?4, ?5)"
             ).map_err(|e| e.to_string())?;
+
+            for (i, chunk) in chunks.iter().enumerate() {
+                let chunk_id = uuid::Uuid::new_v4().to_string();
+                stmt.execute(
+                    rusqlite::params![chunk_id, req.document_id, chunk, i as i64, now],
+                ).map_err(|e| e.to_string())?;
+            }
         }
-    }
 
-    tx.execute(
-        "UPDATE sources SET is_processed = 1, updated_at = ?1 WHERE id = ?2",
-        rusqlite::params![now, req.document_id],
-    )
-    .map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE sources SET is_processed = 1, updated_at = ?1 WHERE id = ?2",
+            rusqlite::params![now, req.document_id],
+        )
+        .map_err(|e| e.to_string())?;
 
-    tx.commit().map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
 
-    Ok(chunk_count)
+        Ok(chunk_count)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Split text into overlapping word chunks.

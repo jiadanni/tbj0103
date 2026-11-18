@@ -35,26 +35,36 @@ fn emit_icon_task<R: Runtime>(
     );
 }
 
-#[tauri::command(async)]
-pub fn create_workspace<R: Runtime>(
+#[tauri::command]
+pub async fn create_workspace<R: Runtime>(
     app: AppHandle<R>,
-    state: State<DbState>,
+    state: State<'_, DbState>,
     req: CreateWorkspaceRequest,
 ) -> Result<Workspace, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let ws = workspace_service::create(&conn, req)?;
+    let pool = state.0.clone();
+    let ws = tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        workspace_service::create(&conn, req)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let _ = app.emit("workspaces-changed", ());
     Ok(ws)
 }
 
-#[tauri::command(async)]
-pub fn create_child_workspace<R: Runtime>(
+#[tauri::command]
+pub async fn create_child_workspace<R: Runtime>(
     app: AppHandle<R>,
-    state: State<DbState>,
+    state: State<'_, DbState>,
     req: CreateChildWorkspaceRequest,
 ) -> Result<Workspace, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let ws = workspace_service::create_child(&conn, req)?;
+    let pool = state.0.clone();
+    let ws = tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        workspace_service::create_child(&conn, req)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let _ = app.emit("workspaces-changed", ());
     Ok(ws)
 }
@@ -120,93 +130,129 @@ pub async fn get_workspace(
     .map_err(|e| format!("spawn_blocking join error: {e}"))?
 }
 
-#[tauri::command(async)]
-pub fn hide_workspace<R: Runtime>(
+#[tauri::command]
+pub async fn hide_workspace<R: Runtime>(
     app: AppHandle<R>,
-    state: State<DbState>,
+    state: State<'_, DbState>,
     id: String,
 ) -> Result<(), String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    workspace_service::hide(&conn, &id)?;
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        workspace_service::hide(&conn, &id)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let _ = app.emit("workspaces-changed", ());
     Ok(())
 }
 
-#[tauri::command(async)]
-pub fn unhide_workspace<R: Runtime>(
+#[tauri::command]
+pub async fn unhide_workspace<R: Runtime>(
     app: AppHandle<R>,
-    state: State<DbState>,
+    state: State<'_, DbState>,
     id: String,
 ) -> Result<(), String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    workspace_service::unhide(&conn, &id)?;
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        workspace_service::unhide(&conn, &id)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let _ = app.emit("workspaces-changed", ());
     Ok(())
 }
 
-#[tauri::command(async)]
-pub fn update_workspace<R: Runtime>(
+#[tauri::command]
+pub async fn update_workspace<R: Runtime>(
     app: AppHandle<R>,
-    state: State<DbState>,
+    state: State<'_, DbState>,
     req: UpdateWorkspaceRequest,
-    chats_dir_state: State<ChatsDirState>,
-    crypto: State<ChatCryptoState>,
+    chats_dir_state: State<'_, ChatsDirState>,
+    crypto: State<'_, ChatCryptoState>,
 ) -> Result<(), String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
+    let pool = state.0.clone();
+    let chats_dir = chats_dir_state.0.clone();
     let crypto_key = crypto.0.lock().map_err(|e| e.to_string())?.clone();
-    workspace_service::update(&conn, req, &chats_dir_state.0, crypto_key.as_ref())?;
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        workspace_service::update(&conn, req, &chats_dir, crypto_key.as_ref())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let _ = app.emit("workspaces-changed", ());
     Ok(())
 }
 
-#[tauri::command(async)]
-pub fn delete_workspace<R: Runtime>(
-    auth: State<AuthState>,
+#[tauri::command]
+pub async fn delete_workspace<R: Runtime>(
+    auth: State<'_, AuthState>,
     app: AppHandle<R>,
-    state: State<DbState>,
+    state: State<'_, DbState>,
     id: String,
 ) -> Result<(), String> {
     require_auth_for_destructive_ops(&auth, &state)?;
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    workspace_service::delete(&conn, &id)?;
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        workspace_service::delete(&conn, &id)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let _ = app.emit("workspaces-changed", ());
     Ok(())
 }
 
-#[tauri::command(async)]
-pub fn set_workspace_parent<R: Runtime>(
+#[tauri::command]
+pub async fn set_workspace_parent<R: Runtime>(
     app: AppHandle<R>,
-    state: State<DbState>,
+    state: State<'_, DbState>,
     id: String,
     parent_id: Option<String>,
 ) -> Result<(), String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    workspace_service::set_parent(&conn, &id, parent_id)?;
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        workspace_service::set_parent(&conn, &id, parent_id)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let _ = app.emit("workspaces-changed", ());
     Ok(())
 }
 
-#[tauri::command(async)]
-pub fn update_workspace_icon<R: Runtime>(
+#[tauri::command]
+pub async fn update_workspace_icon<R: Runtime>(
     app: AppHandle<R>,
-    state: State<DbState>,
+    state: State<'_, DbState>,
     id: String,
     icon: String,
 ) -> Result<(), String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    workspace_service::update_icon(&conn, &id, &icon)?;
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        workspace_service::update_icon(&conn, &id, &icon)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let _ = app.emit("workspaces-changed", ());
     Ok(())
 }
 
-#[tauri::command(async)]
-pub fn reorder_workspaces<R: Runtime>(
+#[tauri::command]
+pub async fn reorder_workspaces<R: Runtime>(
     app: AppHandle<R>,
-    state: State<DbState>,
+    state: State<'_, DbState>,
     ids: Vec<String>,
 ) -> Result<(), String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    workspace_service::reorder(&conn, ids)?;
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        workspace_service::reorder(&conn, ids)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let _ = app.emit("workspaces-changed", ());
     Ok(())
 }
@@ -221,14 +267,17 @@ pub async fn recommend_workspace_icon(
     use std::time::Duration;
     use tokio::time::timeout;
 
-    let (model, ollama_url) = {
-        let conn = state.0.get().map_err(|e| e.to_string())?;
-        (
+    let pool = state.0.clone();
+    let (model, ollama_url) = tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        Ok::<(String, String), String>((
             get_configured_background_model(&conn)
                 .ok_or_else(|| "No background model configured".to_string())?,
             get_ollama_base_url(&conn).unwrap_or_else(|| "http://localhost:11434".to_string()),
-        )
-    };
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
 
     // Try AI recommendation first (2 second timeout)
     let ai_result = timeout(
@@ -401,15 +450,19 @@ pub async fn generate_workspace_icon<R: Runtime>(
     use tokio::time::timeout;
 
     // Read inputs we need before spawning, so we don't hold a DB conn across awaits.
-    let (name, description, model, ollama_url) = {
-        let conn = state.0.get().map_err(|e| e.to_string())?;
-        let ws = workspace_service::get(&conn, &workspace_id)?
+    let pool = state.0.clone();
+    let ws_id_lookup = workspace_id.clone();
+    let (name, description, model, ollama_url) = tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let ws = workspace_service::get(&conn, &ws_id_lookup)?
             .ok_or_else(|| "Workspace not found".to_string())?;
         let model = get_configured_background_model(&conn);
         let url =
             get_ollama_base_url(&conn).unwrap_or_else(|| "http://localhost:11434".to_string());
-        (ws.name, ws.description, model, url)
-    };
+        Ok::<(String, String, Option<String>, String), String>((ws.name, ws.description, model, url))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
 
     // Serialize so we never hit Ollama with parallel icon jobs (one workspace at a time).
     let _permit = ICON_JOB_LOCK.lock().await;
@@ -436,10 +489,15 @@ pub async fn generate_workspace_icon<R: Runtime>(
         fallback_icon_recommendation(&name, &description)
     };
 
-    let persist = {
-        let conn = state.0.get().map_err(|e| e.to_string())?;
-        workspace_service::update_icon(&conn, &workspace_id, &icon)
-    };
+    let pool = state.0.clone();
+    let ws_id_persist = workspace_id.clone();
+    let icon_clone = icon.clone();
+    let persist = tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        workspace_service::update_icon(&conn, &ws_id_persist, &icon_clone)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
 
     match persist {
         Ok(()) => {
@@ -478,14 +536,17 @@ pub async fn generate_workspace_prompts(
     use crate::services::model_settings::{get_configured_background_model, get_ollama_base_url};
     use std::time::Duration;
 
-    let (model, ollama_url) = {
-        let conn = state.0.get().map_err(|e| e.to_string())?;
-        (
+    let pool = state.0.clone();
+    let (model, ollama_url) = tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        Ok::<(String, String), String>((
             get_configured_background_model(&conn)
                 .ok_or_else(|| "No background model configured".to_string())?,
             get_ollama_base_url(&conn).unwrap_or_else(|| "http://localhost:11434".to_string()),
-        )
-    };
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
 
     let client = OllamaClient::new(Some(ollama_url))?;
 
@@ -532,27 +593,36 @@ pub async fn generate_workspace_prompts(
     let prompts: Vec<String> = prompts.into_iter().take(4).collect();
 
     // Save to database
-    let conn = state.0.get().map_err(|e| e.to_string())?;
+    let pool = state.0.clone();
+    let ws_id_save = workspace_id.clone();
+    let prompts_save = prompts.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = pool.get().map_err(|e| e.to_string())?;
 
-    let existing_json: String = conn
-        .query_row(
-            "SELECT topic_signature FROM workspaces WHERE id = ?1",
-            rusqlite::params![workspace_id],
-            |row| row.get(0),
+        let existing_json: String = conn
+            .query_row(
+                "SELECT topic_signature FROM workspaces WHERE id = ?1",
+                rusqlite::params![ws_id_save],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+
+        let mut sig: TopicSignature = serde_json::from_str(&existing_json).unwrap_or_default();
+        sig.suggested_prompts = prompts_save;
+
+        let now = chrono::Utc::now().to_rfc3339();
+        let sig_json = serde_json::to_string(&sig).map_err(|e| e.to_string())?;
+
+        conn.execute(
+            "UPDATE workspaces SET topic_signature = ?1, signature_updated_at = ?2 WHERE id = ?3",
+            rusqlite::params![sig_json, now, ws_id_save],
         )
         .map_err(|e| e.to_string())?;
 
-    let mut sig: TopicSignature = serde_json::from_str(&existing_json).unwrap_or_default();
-    sig.suggested_prompts = prompts.clone();
-
-    let now = chrono::Utc::now().to_rfc3339();
-    let sig_json = serde_json::to_string(&sig).map_err(|e| e.to_string())?;
-
-    conn.execute(
-        "UPDATE workspaces SET topic_signature = ?1, signature_updated_at = ?2 WHERE id = ?3",
-        rusqlite::params![sig_json, now, workspace_id],
-    )
-    .map_err(|e| e.to_string())?;
+        Ok::<(), String>(())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
 
     Ok(prompts)
 }
@@ -578,7 +648,9 @@ mod tests {
         };
 
         // Test create
-        let ws = create_workspace(handle, state.clone(), req).expect("Failed to create workspace");
+        let ws = create_workspace(handle, state.clone(), req)
+            .await
+            .expect("Failed to create workspace");
         assert_eq!(ws.name, "Test Workspace");
         assert_eq!(ws.description, "A test description");
 
@@ -602,7 +674,9 @@ mod tests {
             name: "Hidden Test Workspace".to_string(),
             description: None,
         };
-        let ws = create_workspace(handle.clone(), state.clone(), req).unwrap();
+        let ws = create_workspace(handle.clone(), state.clone(), req)
+            .await
+            .unwrap();
 
         // Initial state is not hidden
         assert_eq!(list_workspaces(state.clone()).await.unwrap().len(), 1);
@@ -612,7 +686,9 @@ mod tests {
         );
 
         // Hide it
-        hide_workspace(handle.clone(), state.clone(), ws.id.clone()).unwrap();
+        hide_workspace(handle.clone(), state.clone(), ws.id.clone())
+            .await
+            .unwrap();
         assert_eq!(list_workspaces(state.clone()).await.unwrap().len(), 0);
         assert_eq!(
             list_hidden_workspaces(state.clone()).await.unwrap().len(),
@@ -620,7 +696,9 @@ mod tests {
         );
 
         // Unhide it
-        unhide_workspace(handle.clone(), state.clone(), ws.id.clone()).unwrap();
+        unhide_workspace(handle.clone(), state.clone(), ws.id.clone())
+            .await
+            .unwrap();
         assert_eq!(list_workspaces(state.clone()).await.unwrap().len(), 1);
         assert_eq!(
             list_hidden_workspaces(state.clone()).await.unwrap().len(),
