@@ -58,12 +58,17 @@ impl ChatCryptoKey {
 }
 
 pub mod account_memory;
+pub mod chatgpt;
+pub mod claude;
 pub mod claude_v2;
 pub mod claude_v2_backup;
 pub mod claude_v2_cluster;
 pub mod claude_v2_match;
 pub mod deepseek;
+pub mod gemini;
 pub mod import_links;
+pub mod lm_studio;
+pub mod multi_folder;
 
 // ── Public file-data structs ──────────────────────────────────────────────────
 
@@ -1025,6 +1030,32 @@ pub fn discover_lmstudio_conversations(
 
     walk(folder, folder, &mut results)?;
     Ok(results)
+}
+
+/// Finds an existing folder by name (case-insensitive, trimmed) within a workspace,
+/// or creates a new one if not found.
+pub fn find_or_create_folder(
+    conn: &Connection,
+    workspace_id: &str,
+    name: &str,
+    now: &str,
+) -> Result<String, String> {
+    let normalized = name.trim();
+    if let Ok(id) = conn.query_row(
+        "SELECT id FROM folders WHERE workspace_id = ?1 AND lower(trim(name)) = lower(trim(?2)) LIMIT 1",
+        rusqlite::params![workspace_id, normalized],
+        |row| row.get::<_, String>(0),
+    ) {
+        return Ok(id);
+    }
+
+    let id = uuid::Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO folders (id, workspace_id, name, folder_description, custom_instructions, color, icon, created_at, updated_at)
+         VALUES (?1, ?2, ?3, '', '', '#007AFF', 'folder', ?4, ?4)",
+        rusqlite::params![id, workspace_id, name, now],
+    ).map_err(|e| e.to_string())?;
+    Ok(id)
 }
 
 /// Import a single parsed `ChatFileData` into the database.
