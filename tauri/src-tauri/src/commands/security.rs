@@ -1,4 +1,5 @@
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
 
 use pbkdf2::pbkdf2_hmac;
 use rusqlite::OptionalExtension;
@@ -17,7 +18,8 @@ const MAX_PIN_ATTEMPTS: u32 = 5;
 
 /// Backend authentication state — tracks whether the app has been unlocked.
 /// Prevents IPC bypass of the lock screen (e.g. via DevTools or injected JS).
-pub struct AuthState(AtomicU8);
+#[derive(Clone)]
+pub struct AuthState(Arc<AtomicU8>);
 
 const AUTH_INITIAL: u8 = 0;
 const AUTH_UNLOCKED: u8 = 1;
@@ -44,7 +46,7 @@ impl AuthState {
 impl Default for AuthState {
     fn default() -> Self {
         // Start locked; the frontend must call unlock_app after successful auth
-        Self(AtomicU8::new(AUTH_INITIAL))
+        Self(Arc::new(AtomicU8::new(AUTH_INITIAL)))
     }
 }
 
@@ -112,16 +114,28 @@ fn is_locked_command_allowed(command: &str) -> bool {
 }
 
 #[tauri::command]
-pub fn is_app_unlocked(auth: State<AuthState>, state: State<DbState>) -> Result<bool, String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    // Preserve the active no-lock session if its user subsequently enables a
-    // startup PIN. The next process still starts locked via AuthState::default.
-    if !lock_configured(&conn)? {
-        let _ = auth.0.compare_exchange(
-            AUTH_INITIAL, AUTH_UNLOCKED, Ordering::AcqRel, Ordering::Acquire,
-        );
-    }
-    Ok(auth.is_unlocked())
+pub async fn is_app_unlocked(
+    auth: State<'_, AuthState>,
+    state: State<'_, DbState>,
+) -> Result<bool, String> {
+    let auth_state = (*auth).clone();
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || -> Result<bool, String> {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        // Preserve the active no-lock session if its user subsequently enables a
+        // startup PIN. The next process still starts locked via AuthState::default.
+        if !lock_configured(&conn)? {
+            let _ = auth_state.0.compare_exchange(
+                AUTH_INITIAL,
+                AUTH_UNLOCKED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        }
+        Ok(auth_state.is_unlocked())
+    })
+    .await
+    .map_err(|e| format!("spawn_blocking join error: {e}"))?
 }
 
 /// Like `require_auth`, but only enforced when the `strict_auth_mode`
@@ -295,140 +309,164 @@ pub async fn get_security_status(state: State<'_, DbState>) -> Result<SecuritySt
 }
 
 #[tauri::command]
-pub fn set_pin_passcode(
+pub async fn set_pin_passcode(
     app: AppHandle,
-    state: State<DbState>,
+    state: State<'_, DbState>,
     current_pin: Option<String>,
     new_pin: String,
 ) -> Result<(), String> {
     validate_pin(&new_pin)?;
 
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let existing_hash = get_setting(&conn, PIN_HASH_KEY).unwrap_or_default();
+    let pool = state.0.clone();
+    let app_for_task = app.clone();
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let existing_hash = get_setting(&conn, PIN_HASH_KEY).unwrap_or_default();
 
-    if !existing_hash.trim().is_empty() {
-        let provided = current_pin
-            .as_ref()
-            .ok_or_else(|| "Current PIN is required.".to_string())?;
-        if !verify_pin_hash(provided, &existing_hash)? {
-            return Err("Current PIN is incorrect.".to_string());
+        if !existing_hash.trim().is_empty() {
+            let provided = current_pin
+                .as_ref()
+                .ok_or_else(|| "Current PIN is required.".to_string())?;
+            if !verify_pin_hash(provided, &existing_hash)? {
+                return Err("Current PIN is incorrect.".to_string());
+            }
         }
-    }
 
-    let hash = generate_pin_hash(&new_pin);
-    set_setting(&conn, PIN_HASH_KEY, &hash)?;
+        let hash = generate_pin_hash(&new_pin);
+        set_setting(&conn, PIN_HASH_KEY, &hash)?;
 
-    let pin_kind = if new_pin.chars().all(|c| c.is_ascii_digit()) {
-        "numeric"
-    } else {
-        "passphrase"
-    };
-    set_setting(&conn, "pin_kind", pin_kind)?;
+        let pin_kind = if new_pin.chars().all(|c| c.is_ascii_digit()) {
+            "numeric"
+        } else {
+            "passphrase"
+        };
+        set_setting(&conn, "pin_kind", pin_kind)?;
 
-    // If DB encryption is configured, re-wrap the DEK with a KEK derived from
-    // the new PIN. Without this, changing the PIN would break unlock.
-    let db_path = db_path_from_app(&app)?;
-    if crate::services::db_encryption::sidecar_exists(&db_path) {
-        let provided = current_pin
-            .ok_or_else(|| "Current PIN is required to re-wrap the encryption key.".to_string())?;
-        let dek = crate::services::db_encryption::unwrap_dek_with_pin(&db_path, &provided)?;
-        crate::services::db_encryption::rewrap_dek(&db_path, &dek, &new_pin)?;
-    }
+        // If DB encryption is configured, re-wrap the DEK with a KEK derived from
+        // the new PIN. Without this, changing the PIN would break unlock.
+        let db_path = db_path_from_app(&app_for_task)?;
+        if crate::services::db_encryption::sidecar_exists(&db_path) {
+            let provided = current_pin.ok_or_else(|| {
+                "Current PIN is required to re-wrap the encryption key.".to_string()
+            })?;
+            let dek = crate::services::db_encryption::unwrap_dek_with_pin(&db_path, &provided)?;
+            crate::services::db_encryption::rewrap_dek(&db_path, &dek, &new_pin)?;
+        }
+
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("spawn_blocking join error: {e}"))??;
 
     let _ = app.emit("settings-changed", ());
     Ok(())
 }
 
 #[tauri::command]
-pub fn verify_pin_passcode(state: State<DbState>, pin: String) -> Result<bool, String> {
+pub async fn verify_pin_passcode(state: State<'_, DbState>, pin: String) -> Result<bool, String> {
     validate_pin(&pin)?;
 
-    let conn = state.0.get().map_err(|e| e.to_string())?;
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || -> Result<bool, String> {
+        let conn = pool.get().map_err(|e| e.to_string())?;
 
-    // Check lockout
-    if let Some(lockout_until) = get_setting(&conn, PIN_LOCKOUT_UNTIL_KEY) {
-        if let Ok(until) = lockout_until.parse::<i64>() {
-            let now = chrono::Utc::now().timestamp();
-            if now < until {
-                let remaining = until - now;
-                return Err(format!(
-                    "Too many failed attempts. Try again in {} seconds.",
-                    remaining
-                ));
+        // Check lockout
+        if let Some(lockout_until) = get_setting(&conn, PIN_LOCKOUT_UNTIL_KEY) {
+            if let Ok(until) = lockout_until.parse::<i64>() {
+                let now = chrono::Utc::now().timestamp();
+                if now < until {
+                    let remaining = until - now;
+                    return Err(format!(
+                        "Too many failed attempts. Try again in {} seconds.",
+                        remaining
+                    ));
+                }
+                // Lockout expired — clear it
+                set_setting(&conn, PIN_FAILED_ATTEMPTS_KEY, "0")?;
+                set_setting(&conn, PIN_LOCKOUT_UNTIL_KEY, "")?;
             }
-            // Lockout expired — clear it
+        }
+
+        let stored_hash = get_setting(&conn, PIN_HASH_KEY).unwrap_or_default();
+
+        if stored_hash.trim().is_empty() {
+            return Err("No PIN passcode is configured.".to_string());
+        }
+
+        let result = verify_pin_hash(&pin, &stored_hash)?;
+
+        if result {
+            // Success — reset failed attempts
             set_setting(&conn, PIN_FAILED_ATTEMPTS_KEY, "0")?;
             set_setting(&conn, PIN_LOCKOUT_UNTIL_KEY, "")?;
+        } else {
+            // Failure — increment attempts and apply exponential backoff
+            let attempts: u32 = get_setting(&conn, PIN_FAILED_ATTEMPTS_KEY)
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0)
+                + 1;
+            set_setting(&conn, PIN_FAILED_ATTEMPTS_KEY, &attempts.to_string())?;
+
+            if attempts >= MAX_PIN_ATTEMPTS {
+                // Exponential backoff: 30s, 60s, 120s, 240s, ... capped at 900s (15 min)
+                let rounds_over = attempts - MAX_PIN_ATTEMPTS;
+                let lockout_secs: i64 = std::cmp::min(30 * (1i64 << rounds_over), 900);
+                let until = chrono::Utc::now().timestamp() + lockout_secs;
+                set_setting(&conn, PIN_LOCKOUT_UNTIL_KEY, &until.to_string())?;
+                return Err(format!(
+                    "Too many failed attempts. Try again in {} seconds.",
+                    lockout_secs
+                ));
+            }
         }
-    }
 
-    let stored_hash = get_setting(&conn, PIN_HASH_KEY).unwrap_or_default();
-
-    if stored_hash.trim().is_empty() {
-        return Err("No PIN passcode is configured.".to_string());
-    }
-
-    let result = verify_pin_hash(&pin, &stored_hash)?;
-
-    if result {
-        // Success — reset failed attempts
-        set_setting(&conn, PIN_FAILED_ATTEMPTS_KEY, "0")?;
-        set_setting(&conn, PIN_LOCKOUT_UNTIL_KEY, "")?;
-    } else {
-        // Failure — increment attempts and apply exponential backoff
-        let attempts: u32 = get_setting(&conn, PIN_FAILED_ATTEMPTS_KEY)
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0)
-            + 1;
-        set_setting(&conn, PIN_FAILED_ATTEMPTS_KEY, &attempts.to_string())?;
-
-        if attempts >= MAX_PIN_ATTEMPTS {
-            // Exponential backoff: 30s, 60s, 120s, 240s, ... capped at 900s (15 min)
-            let rounds_over = attempts - MAX_PIN_ATTEMPTS;
-            let lockout_secs: i64 = std::cmp::min(30 * (1i64 << rounds_over), 900);
-            let until = chrono::Utc::now().timestamp() + lockout_secs;
-            set_setting(&conn, PIN_LOCKOUT_UNTIL_KEY, &until.to_string())?;
-            return Err(format!(
-                "Too many failed attempts. Try again in {} seconds.",
-                lockout_secs
-            ));
-        }
-    }
-
-    Ok(result)
+        Ok(result)
+    })
+    .await
+    .map_err(|e| format!("spawn_blocking join error: {e}"))?
 }
 
 #[tauri::command]
-pub fn remove_pin_passcode(
+pub async fn remove_pin_passcode(
     app: AppHandle,
-    state: State<DbState>,
+    state: State<'_, DbState>,
     current_pin: String,
 ) -> Result<(), String> {
     validate_pin(&current_pin)?;
 
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    let stored_hash = get_setting(&conn, PIN_HASH_KEY).unwrap_or_default();
+    let pool = state.0.clone();
+    let app_for_task = app.clone();
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        let stored_hash = get_setting(&conn, PIN_HASH_KEY).unwrap_or_default();
 
-    if stored_hash.trim().is_empty() {
-        return Err("No PIN passcode is configured.".to_string());
-    }
+        if stored_hash.trim().is_empty() {
+            return Err("No PIN passcode is configured.".to_string());
+        }
 
-    if !verify_pin_hash(&current_pin, &stored_hash)? {
-        return Err("Current PIN is incorrect.".to_string());
-    }
+        if !verify_pin_hash(&current_pin, &stored_hash)? {
+            return Err("Current PIN is incorrect.".to_string());
+        }
 
-    // Removing the PIN while DB encryption is configured would leave the
-    // encrypted DB orphaned (no way to derive the KEK). Require the user
-    // to disable encryption first.
-    let db_path = db_path_from_app(&app)?;
-    if crate::services::db_encryption::sidecar_exists(&db_path) {
-        return Err("Disable database encryption before removing the PIN passcode.".to_string());
-    }
+        // Removing the PIN while DB encryption is configured would leave the
+        // encrypted DB orphaned (no way to derive the KEK). Require the user
+        // to disable encryption first.
+        let db_path = db_path_from_app(&app_for_task)?;
+        if crate::services::db_encryption::sidecar_exists(&db_path) {
+            return Err(
+                "Disable database encryption before removing the PIN passcode.".to_string(),
+            );
+        }
 
-    set_setting(&conn, PIN_HASH_KEY, "")?;
-    set_setting(&conn, "pin_lock_enabled", "false")?;
-    set_setting(&conn, "touch_id_enabled", "false")?;
-    set_setting(&conn, "pin_kind", "")?;
+        set_setting(&conn, PIN_HASH_KEY, "")?;
+        set_setting(&conn, "pin_lock_enabled", "false")?;
+        set_setting(&conn, "touch_id_enabled", "false")?;
+        set_setting(&conn, "pin_kind", "")?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("spawn_blocking join error: {e}"))??;
+
     let _ = app.emit("settings-changed", ());
     Ok(())
 }
@@ -438,14 +476,18 @@ pub async fn authenticate_biometric(
     auth: State<'_, AuthState>,
     state: State<'_, DbState>,
 ) -> Result<bool, String> {
-    {
-        let conn = state.0.get().map_err(|e| e.to_string())?;
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let conn = pool.get().map_err(|e| e.to_string())?;
         if !lock_configured(&conn)?
             || get_setting(&conn, "touch_id_enabled").as_deref() != Some("true")
         {
             return Err("Biometric authentication is not enabled.".to_string());
         }
-    }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("spawn_blocking join error: {e}"))??;
     let success = challenge_biometric().await?;
     if success {
         auth.unlock();
@@ -495,15 +537,21 @@ async fn challenge_biometric() -> Result<bool, String> {
 /// Verifies the PIN server-side before setting the auth state.
 /// Biometric unlock is performed entirely by `authenticate_biometric`.
 #[tauri::command]
-pub fn unlock_app(
-    auth: State<AuthState>,
-    state: State<DbState>,
+pub async fn unlock_app(
+    auth: State<'_, AuthState>,
+    state: State<'_, DbState>,
     pin: Option<String>,
     biometric: Option<bool>,
 ) -> Result<(), String> {
     reject_renderer_biometric_claim(biometric)?;
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    unlock_with_pin(&auth, &conn, pin)
+    let auth_state = (*auth).clone();
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        unlock_with_pin(&auth_state, &conn, pin)
+    })
+    .await
+    .map_err(|e| format!("spawn_blocking join error: {e}"))?
 }
 
 fn unlock_with_pin(
@@ -582,12 +630,23 @@ fn reject_renderer_biometric_claim(biometric: Option<bool>) -> Result<(), String
 
 /// Called by the frontend when the user locks the app or on session timeout.
 #[tauri::command]
-pub fn lock_app(app: AppHandle, auth: State<AuthState>, state: State<DbState>) -> Result<(), String> {
-    let conn = state.0.get().map_err(|e| e.to_string())?;
-    if get_setting(&conn, PIN_HASH_KEY).is_none_or(|hash| hash.trim().is_empty()) {
-        return Err("Configure a PIN before locking the app.".to_string());
-    }
-    auth.lock();
+pub async fn lock_app(
+    app: AppHandle,
+    auth: State<'_, AuthState>,
+    state: State<'_, DbState>,
+) -> Result<(), String> {
+    let auth_state = (*auth).clone();
+    let pool = state.0.clone();
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let conn = pool.get().map_err(|e| e.to_string())?;
+        if get_setting(&conn, PIN_HASH_KEY).is_none_or(|hash| hash.trim().is_empty()) {
+            return Err("Configure a PIN before locking the app.".to_string());
+        }
+        auth_state.lock();
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("spawn_blocking join error: {e}"))??;
     app.emit("app-locked", ()).map_err(|e| e.to_string())?;
     Ok(())
 }

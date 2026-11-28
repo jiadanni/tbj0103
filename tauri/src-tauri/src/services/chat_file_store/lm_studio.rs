@@ -285,6 +285,12 @@ pub fn import_lmstudio_folder(
                                 appended_messages += new;
                                 appended_sessions += 1;
                                 session_ids.push(existing);
+                                uncommitted += 1;
+                                if uncommitted >= BATCH_SIZE {
+                                    tx.commit().map_err(|e| e.to_string())?;
+                                    tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+                                    uncommitted = 0;
+                                }
                                 continue;
                             }
                             Ok(ReconcileOutcome::Edited) => {
@@ -319,12 +325,7 @@ pub fn import_lmstudio_folder(
         }
     }
 
-    if uncommitted > 0 {
-        tx.commit().map_err(|e| e.to_string())?;
-    } else {
-        // If uncommitted == 0, commit the empty transaction
-        let _ = tx.commit();
-    }
+    tx.commit().map_err(|e| e.to_string())?;
 
     if matched_selection == 0 {
         return Err("No conversations were selected for import.".to_string());

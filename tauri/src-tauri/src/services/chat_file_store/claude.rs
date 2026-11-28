@@ -543,6 +543,8 @@ pub fn import_claude_files(
                 })
                 .map(str::to_string);
 
+            let mut should_import_fresh = existing_session_id.is_none();
+
             if let Some(existing) = existing_session_id {
                 import_links::upsert_link(&tx, SOURCE_CLAUDE, &data.id, &existing, &now)?;
                 if !merge_existing {
@@ -562,6 +564,7 @@ pub fn import_claude_files(
                                 skipped += 1;
                             } else {
                                 cloned += 1;
+                                should_import_fresh = true;
                             }
                         }
                         Err(e) => {
@@ -569,7 +572,9 @@ pub fn import_claude_files(
                         }
                     }
                 }
-            } else {
+            }
+
+            if should_import_fresh {
                 match chat_file_store::import_chat_data(&tx, data, &workspace_id, &folder_id) {
                     Ok(sid) => {
                         import_links::upsert_link(&tx, SOURCE_CLAUDE, &data.id, &sid, &now)?;
