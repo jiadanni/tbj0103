@@ -817,11 +817,7 @@ fn tags_match_fuzzy(a: &str, b: &str) -> bool {
     }
 
     // Check if one tag contains the other (e.g. "react" matches "react native")
-    if a.len() >= 4 && b.len() >= 4 && (a.contains(b) || b.contains(a)) {
-        return true;
-    }
-
-    false
+    a.len() >= 4 && b.len() >= 4 && (a.contains(b) || b.contains(a))
 }
 
 pub fn compute_match_score(message: &str, signature: &TopicSignature) -> f64 {

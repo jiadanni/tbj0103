@@ -1095,10 +1095,7 @@ fn is_meaningful_concept(name: &str) -> bool {
     }
     // Reject if every word in a multi-word phrase is a stopword
     let words: Vec<&str> = lower.split_whitespace().collect();
-    if words.len() > 1 && words.iter().all(|w| EXTRACTION_STOPWORDS.contains(w)) {
-        return false;
-    }
-    true
+    !(words.len() > 1 && words.iter().all(|w| EXTRACTION_STOPWORDS.contains(w)))
 }
 
 /// Extract concepts from text using heuristic patterns ([[wiki-links]], CamelCase,

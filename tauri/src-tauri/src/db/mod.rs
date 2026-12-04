@@ -180,7 +180,7 @@ pub fn initialize_database_with_key(
     let customizer = key_for_pool.as_ref().map(|k| {
         let hex = zeroize::Zeroizing::new(k.iter().map(|b| format!("{b:02x}")).collect::<String>());
         KeyPragmaCustomizer {
-            pragma_sql: zeroize::Zeroizing::new(format!("PRAGMA key = \"x'{}'\";", &*hex)),
+            pragma_sql: zeroize::Zeroizing::new(format!("PRAGMA key = \"x'{}'\";", *hex)),
         }
     });
     if let Some(ref mut k) = key_for_pool {
